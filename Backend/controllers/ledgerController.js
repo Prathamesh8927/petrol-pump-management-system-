@@ -3,6 +3,9 @@ import mongoose from "mongoose";
 import LedgerCustomer from "../models/LedgerCustomer.js";
 import LedgerEntry from "../models/LedgerEntry.js";
 import FuelPrice from "../models/FuelPrice.js";
+import {
+  createDeletedRecord,
+} from "../services/recoveryService.js";
 
 /* =====================================================
    CONSTANTS
@@ -1245,6 +1248,8 @@ export const deleteLedgerCustomer =
     try {
       const pumpId =
         getAuthorizedPumpId(req);
+      const deletedBy =
+        getAuthorizedUserId(req);
 
       const { id } =
         req.params;
@@ -1263,6 +1268,8 @@ export const deleteLedgerCustomer =
         await LedgerCustomer.findOne({
           _id: id,
           pumpId,
+          status: "active",
+          isDeleted: { $ne: true },
         });
 
       if (!customer) {
@@ -1275,10 +1282,64 @@ export const deleteLedgerCustomer =
         });
       }
 
-      customer.status =
-        "inactive";
+      if (!deletedBy) {
+        return res.status(401).json({
+          success: false,
+          message: "Authenticated user not found",
+          code: "AUTH_USER_MISSING",
+        });
+      }
 
-      await customer.save();
+      const session =
+        await mongoose.startSession();
+
+      try {
+        await session.withTransaction(
+          async () => {
+            const activeCustomer =
+              await LedgerCustomer.findOne({
+                _id: id,
+                pumpId,
+                status: "active",
+                isDeleted: { $ne: true },
+              }).session(session);
+
+            if (!activeCustomer) {
+              const error =
+                new Error("Customer not found");
+              error.statusCode = 404;
+              throw error;
+            }
+
+            await createDeletedRecord({
+              document: activeCustomer,
+              originalCollection:
+                LedgerCustomer.collection.name,
+              originalModel: "LedgerCustomer",
+              pumpId,
+              deletedBy,
+              req,
+              action: "SOFT_DELETE",
+              deletionReason:
+                "Customer ledger deleted by user",
+              session,
+            });
+
+            activeCustomer.status =
+              "inactive";
+            activeCustomer.isDeleted =
+              true;
+            activeCustomer.deletedAt =
+              new Date();
+
+            await activeCustomer.save({
+              session,
+            });
+          }
+        );
+      } finally {
+        await session.endSession();
+      }
 
       return res.status(200).json({
         success: true,

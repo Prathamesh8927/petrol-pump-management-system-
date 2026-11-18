@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 import DeletedRecord from "../models/DeletedRecord.js";
 import LedgerCustomer from "../models/LedgerCustomer.js";
+import LedgerEntry from "../models/LedgerEntry.js";
 
 import {
   findDeletedRecord,
@@ -744,6 +745,10 @@ const restoreLedgerCustomer = async ({
      */
     existingCustomer.status =
       "active";
+    existingCustomer.isDeleted =
+      false;
+    existingCustomer.deletedAt =
+      null;
 
     for (const field of
       LEDGER_CUSTOMER_RESTORE_FIELDS) {
@@ -767,6 +772,10 @@ const restoreLedgerCustomer = async ({
    */
   restoreData.status =
     "active";
+  restoreData.isDeleted =
+    false;
+  restoreData.deletedAt =
+    null;
 
   const [createdCustomer] =
     await LedgerCustomer.create(
@@ -1461,10 +1470,42 @@ export const permanentlyDeleteDeletedData =
         );
 
       const deletedResult =
-        await permanentlyDeleteRecord({
-          deletedRecordId,
-          pumpId,
-        });
+        isLedgerCustomerModel(
+          plainRecord.originalModel
+        )
+          ? await withTransaction(
+              async (session) => {
+                await LedgerEntry.deleteMany(
+                  {
+                    pumpId,
+                    customerId:
+                      plainRecord.originalId,
+                  }
+                ).session(session);
+
+                await LedgerCustomer.deleteOne(
+                  {
+                    _id:
+                      plainRecord.originalId,
+                    pumpId,
+                  }
+                ).session(session);
+
+                await DeletedRecord.deleteOne(
+                  {
+                    _id:
+                      deletedRecord._id,
+                    pumpId,
+                  }
+                ).session(session);
+
+                return 1;
+              }
+            )
+          : await permanentlyDeleteRecord({
+              deletedRecordId,
+              pumpId,
+            });
 
       if (!deletedResult) {
         throw createControllerError(

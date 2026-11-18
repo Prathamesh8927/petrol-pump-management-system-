@@ -39,7 +39,7 @@ const COLLECTION_OPTIONS = [
     label: "Expenses",
   },
   {
-    value: "ledger",
+    value: "ledgercustomers",
     label: "Ledger",
   },
   {

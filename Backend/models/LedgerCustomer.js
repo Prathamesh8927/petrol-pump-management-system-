@@ -77,6 +77,17 @@ const ledgerCustomerSchema =
         trim: true,
       },
 
+      isDeleted: {
+        type: Boolean,
+        default: false,
+        index: true,
+      },
+
+      deletedAt: {
+        type: Date,
+        default: null,
+      },
+
       // ==================================================
       // NOTE
       // ==================================================

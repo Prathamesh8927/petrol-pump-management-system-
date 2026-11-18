@@ -405,6 +405,7 @@ export const createDeletedRecord =
     req = null,
     deletionReason = null,
     deletionGroupId = null,
+    action = "DELETE",
     session = null,
   }) => {
     /*
@@ -468,6 +469,11 @@ export const createDeletedRecord =
       normalizeDeletionGroupId(
         deletionGroupId
       );
+
+    const normalizedAction =
+      action === "SOFT_DELETE"
+        ? "SOFT_DELETE"
+        : "DELETE";
 
     /*
     -------------------------------------------------
@@ -592,7 +598,7 @@ export const createDeletedRecord =
       expiresAt,
 
       action:
-        "DELETE",
+        normalizedAction,
 
       deletionReason:
         deletionReason
@@ -685,6 +691,10 @@ export const findDeletedRecord =
 
       pumpId:
         normalizedPumpId,
+
+      expiresAt: {
+        $gt: new Date(),
+      },
     });
   };
 
@@ -737,6 +747,10 @@ export const getDeletedRecordGroup =
 
       pumpId:
         normalizedPumpId,
+
+      expiresAt: {
+        $gt: new Date(),
+      },
     })
       .sort({
         createdAt: 1,
@@ -792,6 +806,9 @@ export const getDeletedRecords =
     const query = {
       pumpId:
         normalizedPumpId,
+      expiresAt: {
+        $gt: new Date(),
+      },
     };
 
     if (
@@ -806,8 +823,40 @@ export const getDeletedRecords =
         normalizedCollection.length >
         0
       ) {
-        query.originalCollection =
-          normalizedCollection;
+        const ledgerAliases = new Set([
+          "ledger",
+          "ledgercustomer",
+          "ledgercustomers",
+          "LedgerCustomer",
+        ]);
+
+        if (
+          ledgerAliases.has(
+            normalizedCollection
+          )
+        ) {
+          query.$or = [
+            {
+              originalCollection:
+                "ledgercustomers",
+            },
+            {
+              originalCollection:
+                "ledgercustomer",
+            },
+            {
+              originalCollection:
+                "ledger",
+            },
+            {
+              originalModel:
+                "LedgerCustomer",
+            },
+          ];
+        } else {
+          query.originalCollection =
+            normalizedCollection;
+        }
       }
     }
 
