@@ -637,7 +637,9 @@ const AddExpense = () => {
       }
 
       toast.error(
-        error.response?.data?.message ||
+        error.response?.data?.error ||
+          error.response?.data?.message ||
+          error.message ||
           "Unable to add employee."
       );
     } finally {

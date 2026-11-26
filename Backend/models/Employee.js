@@ -20,7 +20,7 @@ const employeeSchema = new mongoose.Schema(
      *
      * One User can belong to only one Employee.
      *
-     * sparse:true allows multiple employees to have
+     * The partial index allows multiple employees to have
      * userId = null when login is not enabled.
      */
     userId: {
@@ -156,8 +156,8 @@ const employeeSchema = new mongoose.Schema(
  *
  * One User can be linked to only one Employee.
  *
- * sparse:true allows multiple employees without
- * login accounts.
+ * The partial index excludes employees without
+ * login accounts while keeping real user links unique.
  */
 employeeSchema.index(
   {
@@ -165,7 +165,11 @@ employeeSchema.index(
   },
   {
     unique: true,
-    sparse: true,
+    partialFilterExpression: {
+      userId: {
+        $type: "objectId",
+      },
+    },
     name: "uniq_employee_user",
   }
 );

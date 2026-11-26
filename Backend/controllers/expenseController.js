@@ -1020,10 +1020,16 @@ export const addEmployee =
         error
       );
 
+      const isDuplicateLoginEmail =
+        error?.code === 11000 &&
+        (
+          error?.keyPattern?.email === 1 ||
+          error?.message?.includes("uniq_user_email")
+        );
+
       if (
-        error?.code ===
-          "EMPLOYEE_LOGIN_EXISTS" ||
-        error?.code === 11000
+        error?.code === "EMPLOYEE_LOGIN_EXISTS" ||
+        isDuplicateLoginEmail
       ) {
         return res.status(409).json({
           success: false,

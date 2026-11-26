@@ -121,7 +121,11 @@ userSchema.index(
   { employeeId: 1 },
   {
     unique: true,
-    sparse: true,
+    partialFilterExpression: {
+      employeeId: {
+        $type: "objectId",
+      },
+    },
     name: "uniq_user_employee",
   }
 );

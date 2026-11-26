@@ -11,6 +11,7 @@
   "dev": "nodemon server.js",
   "create-superadmin": "node scripts/createSuperAdmin.js",
   "add-existing-client": "node scripts/addExistingPumpAsClient.js",
+  "fix-employee-indexes": "node scripts/fixEmployeeIndexes.js",
   "test:security": "node --test tests/security/securityStatic.test.js",
   "test:security:integration": "node --test tests/security/pumpIsolation.integration.test.js",
   "test:all": "npm run test:security && npm run test:security:integration"
