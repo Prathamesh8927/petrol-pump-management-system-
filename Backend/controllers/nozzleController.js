@@ -73,6 +73,43 @@ const getUserId = (req) =>
   req.user?.userId ||
   null;
 
+const logNozzleReadingError = (
+  operation,
+  req,
+  error
+) => {
+  const details = {
+    operation,
+    endpoint:
+      req.originalUrl ||
+      req.url,
+    method:
+      req.method,
+    pumpId:
+      String(getPumpId(req) || ""),
+    code:
+      error?.code,
+    name:
+      error?.name,
+    message:
+      error?.message,
+  };
+
+  if (
+    String(process.env.NODE_ENV || "development")
+      .trim()
+      .toLowerCase() !== "production"
+  ) {
+    details.stack =
+      error?.stack;
+  }
+
+  console.error(
+    `${operation.toUpperCase()} NOZZLE READING ERROR:`,
+    details
+  );
+};
+
 
 /* =====================================================
    INDIA DATE / TIME
@@ -2216,8 +2253,6 @@ export const addNozzleReading =
 
             updatedNozzle,
 
-            staff,
-
             litresSold,
 
             fuelType,
@@ -2352,18 +2387,10 @@ export const addNozzleReading =
         },
       });
     } catch (error) {
-      console.error(
-        "ADD NOZZLE READING ERROR:",
-        {
-          code:
-            error?.code,
-
-          message:
-            error?.message,
-
-          name:
-            error?.name,
-        }
+      logNozzleReadingError(
+        "create",
+        req,
+        error
       );
 
       if (
@@ -2652,11 +2679,7 @@ export const addNozzleReading =
         success: false,
 
         message:
-          error?.message &&
-          error.message.length <
-            250
-            ? error.message
-            : "Unable to add final shift reading",
+          "Unable to add final shift reading. Please try again.",
       });
     } finally {
       if (session) {
@@ -2847,28 +2870,19 @@ export const updateNozzleReading =
             );
       }
 
-      let finalEmployeeId =
-        null;
+      const finalEmployeeId =
+        normalizeObjectId(
+          employeeId !== undefined
+            ? employeeId
+            : staffId
+        );
 
-      if (
-        staffId !== undefined ||
-        employeeId !== undefined
-      ) {
-        finalEmployeeId =
-          normalizeObjectId(
-            employeeId ||
-              staffId
-          );
-
-        if (
-          !finalEmployeeId
-        ) {
-          return res.status(400).json({
-            success: false,
-            message:
-              "Valid employee is required",
-          });
-        }
+      if (!finalEmployeeId) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Valid employee is required",
+        });
       }
 
       session =
@@ -3148,71 +3162,51 @@ export const updateNozzleReading =
              STAFF
           ================================= */
 
-          let employee =
-            null;
+          const employee =
+            await Employee.findOne({
+              _id:
+                finalEmployeeId,
 
-          if (
-            finalEmployeeId
-          ) {
-            employee =
-              await Employee.findOne({
-                _id:
-                  finalEmployeeId,
+              pumpId,
 
-                pumpId,
+              status: "active",
+            })
+              .select(
+                "_id name userId pumpId status"
+              )
+              .session(
+                session
+              );
 
-                status: "active",
-              })
-                .select(
-                  "_id name userId pumpId status"
-                )
-                .session(
-                  session
-                );
+          if (!employee) {
+            const error =
+              new Error(
+                "Employee not found, inactive, or does not belong to this pump"
+              );
 
-            if (!employee) {
-              const error =
-                new Error(
-                  "Employee not found, inactive, or does not belong to this pump"
-                );
+            error.code =
+              "EMPLOYEE_NOT_FOUND";
 
-              error.code =
-                "EMPLOYEE_NOT_FOUND";
-
-              throw error;
-            }
+            throw error;
           }
 
           const updatedStaffId =
-            employee
-              ? employee.userId || null
-              : existingReading.staffId;
-
-          const updatedEmployeeId =
-            employee?._id ||
-            existingReading.employeeId ||
+            employee.userId ||
             null;
 
+          const updatedEmployeeId =
+            employee._id;
+
           const updatedStaffName =
-            employee
-              ? String(
-                  employee.name ||
-                    "Employee"
-                )
-                  .trim()
-                  .slice(
-                    0,
-                    MAX_NAME_LENGTH
-                  )
-              : String(
-                  existingReading.staffName ||
-                    "Staff"
-                )
-                  .trim()
-                  .slice(
-                    0,
-                    MAX_NAME_LENGTH
-                  );
+            String(
+              employee.name ||
+                "Employee"
+            )
+              .trim()
+              .slice(
+                0,
+                MAX_NAME_LENGTH
+              );
 
           /* =================================
              PRICE
@@ -3866,8 +3860,6 @@ export const updateNozzleReading =
             newTotalAmount,
 
             updatedPayments,
-
-            staff,
           };
         }
       );
@@ -3999,18 +3991,10 @@ export const updateNozzleReading =
         },
       });
     } catch (error) {
-      console.error(
-        "UPDATE NOZZLE READING ERROR:",
-        {
-          code:
-            error?.code,
-
-          message:
-            error?.message,
-
-          name:
-            error?.name,
-        }
+      logNozzleReadingError(
+        "update",
+        req,
+        error
       );
 
       if (
@@ -4369,11 +4353,7 @@ export const updateNozzleReading =
         success: false,
 
         message:
-          error?.message &&
-          error.message.length <
-            250
-            ? error.message
-            : "Unable to update nozzle shift reading",
+          "Unable to update nozzle shift reading. Please try again.",
       });
     } finally {
       if (session) {

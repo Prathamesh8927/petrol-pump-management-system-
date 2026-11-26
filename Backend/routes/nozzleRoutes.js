@@ -8,6 +8,7 @@ import {
   updateNozzle,
   deleteNozzle,
   addNozzleReading,
+  updateNozzleReading,
   getNozzleReadings,
 } from "../controllers/nozzleController.js";
 
@@ -35,7 +36,7 @@ router.use(authMiddleware);
  * - limit
  * - date
  * - shift
- * - staffId
+ * - staffId / employeeId
  * - nozzleId
  * - paymentMethod
  */
@@ -63,6 +64,17 @@ router.get(
 router.post(
   "/readings",
   addNozzleReading
+);
+
+/*
+ * PUT /api/nozzles/readings/:id
+ *
+ * Updates the reading and its linked sale,
+ * nozzle, and fuel-stock accounting.
+ */
+router.put(
+  "/readings/:id",
+  updateNozzleReading
 );
 
 /*
