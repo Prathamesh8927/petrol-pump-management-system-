@@ -6,6 +6,7 @@ import FuelPrice from "../models/FuelPrice.js";
 import FuelStock from "../models/FuelStock.js";
 import Sale from "../models/Sale.js";
 import User from "../models/User.js";
+import Employee from "../models/Employee.js";
 
 import {
   createDeletedRecord,
@@ -27,13 +28,6 @@ const ALLOWED_PAYMENT_METHODS =
     "upi",
     "card",
     "credit",
-  ]);
-
-const ALLOWED_STAFF_ROLES =
-  new Set([
-    "owner",
-    "manager",
-    "staff",
   ]);
 
 const ALLOWED_NOZZLE_STATUS =
@@ -1436,8 +1430,8 @@ export const addNozzleReading =
         nozzleId,
         shiftName,
         shift,
-        staffId,
         employeeId,
+        staffId,
         closingReading,
         reading,
         readingDate,
@@ -1492,17 +1486,17 @@ export const addNozzleReading =
          STAFF
       ===================================== */
 
-      const finalStaffId =
+      const finalEmployeeId =
         normalizeObjectId(
-          staffId ||
-            employeeId
+          employeeId ||
+            staffId
         );
 
-      if (!finalStaffId) {
+      if (!finalEmployeeId) {
         return res.status(400).json({
           success: false,
           message:
-            "Valid staff member is required",
+            "Valid employee is required",
         });
       }
 
@@ -1651,51 +1645,42 @@ export const addNozzleReading =
              STAFF
           ================================= */
 
-          const staff =
-            await User.findOne({
+          const employee =
+            await Employee.findOne({
               _id:
-                finalStaffId,
+                finalEmployeeId,
 
               pumpId,
 
-              active:
-                true,
-
-              role: {
-                $in:
-                  Array.from(
-                    ALLOWED_STAFF_ROLES
-                  ),
-              },
+              status: "active",
             })
               .select(
-                "_id name email role pumpId active"
+                "_id name userId pumpId status"
               )
               .session(
                 session
               );
 
-          if (!staff) {
+          if (!employee) {
             const error =
               new Error(
-                "Staff member not found or inactive"
+                "Employee not found, inactive, or does not belong to this pump"
               );
 
             error.code =
-              "STAFF_NOT_FOUND";
+              "EMPLOYEE_NOT_FOUND";
 
             throw error;
           }
 
           /* =================================
-             STAFF NAME
+             EMPLOYEE NAME
           ================================= */
 
           const staffName =
             String(
-              staff.name ||
-                staff.email ||
-                "Staff"
+              employee.name ||
+                "Employee"
             )
               .trim()
               .slice(
@@ -2021,7 +2006,11 @@ export const addNozzleReading =
                     finalShift,
 
                   staffId:
-                    staff._id,
+                    employee.userId ||
+                    null,
+
+                  employeeId:
+                    employee._id,
 
                   staffName,
 
@@ -2276,6 +2265,11 @@ export const addNozzleReading =
               .newReading
               .shiftName,
 
+          employeeId:
+            transactionResult
+              .newReading
+              .employeeId,
+
           staffId:
             transactionResult
               .newReading
@@ -2374,12 +2368,12 @@ export const addNozzleReading =
 
       if (
         error?.code ===
-        "STAFF_NOT_FOUND"
+        "EMPLOYEE_NOT_FOUND"
       ) {
         return res.status(404).json({
           success: false,
           message:
-            "Selected staff member was not found, inactive, or does not belong to this pump.",
+            "Selected employee was not found, is inactive, or does not belong to this pump.",
         });
       }
 
@@ -2853,26 +2847,26 @@ export const updateNozzleReading =
             );
       }
 
-      let finalStaffId =
+      let finalEmployeeId =
         null;
 
       if (
         staffId !== undefined ||
         employeeId !== undefined
       ) {
-        finalStaffId =
+        finalEmployeeId =
           normalizeObjectId(
-            staffId ||
-              employeeId
+            employeeId ||
+              staffId
           );
 
         if (
-          !finalStaffId
+          !finalEmployeeId
         ) {
           return res.status(400).json({
             success: false,
             message:
-              "Valid staff member is required",
+              "Valid employee is required",
           });
         }
       }
@@ -3154,59 +3148,56 @@ export const updateNozzleReading =
              STAFF
           ================================= */
 
-          let staff =
+          let employee =
             null;
 
           if (
-            finalStaffId
+            finalEmployeeId
           ) {
-            staff =
-              await User.findOne({
+            employee =
+              await Employee.findOne({
                 _id:
-                  finalStaffId,
+                  finalEmployeeId,
 
                 pumpId,
 
-                active:
-                  true,
-
-                role: {
-                  $in:
-                    Array.from(
-                      ALLOWED_STAFF_ROLES
-                    ),
-                },
+                status: "active",
               })
                 .select(
-                  "_id name email role pumpId active"
+                  "_id name userId pumpId status"
                 )
                 .session(
                   session
                 );
 
-            if (!staff) {
+            if (!employee) {
               const error =
                 new Error(
-                  "Staff member not found or inactive"
+                  "Employee not found, inactive, or does not belong to this pump"
                 );
 
               error.code =
-                "STAFF_NOT_FOUND";
+                "EMPLOYEE_NOT_FOUND";
 
               throw error;
             }
           }
 
           const updatedStaffId =
-            staff?._id ||
-            existingReading.staffId;
+            employee
+              ? employee.userId || null
+              : existingReading.staffId;
+
+          const updatedEmployeeId =
+            employee?._id ||
+            existingReading.employeeId ||
+            null;
 
           const updatedStaffName =
-            staff
+            employee
               ? String(
-                  staff.name ||
-                    staff.email ||
-                    "Staff"
+                  employee.name ||
+                    "Employee"
                 )
                   .trim()
                   .slice(
@@ -3718,6 +3709,9 @@ export const updateNozzleReading =
                   staffId:
                     updatedStaffId,
 
+                  employeeId:
+                    updatedEmployeeId,
+
                   staffName:
                     updatedStaffName,
 
@@ -3947,6 +3941,11 @@ export const updateNozzleReading =
             .updatedReading
             .readingTime,
 
+        employeeId:
+          transactionResult
+            .updatedReading
+            .employeeId,
+
         staffId:
           transactionResult
             .updatedReading
@@ -4116,12 +4115,12 @@ export const updateNozzleReading =
 
       if (
         error?.code ===
-        "STAFF_NOT_FOUND"
+        "EMPLOYEE_NOT_FOUND"
       ) {
         return res.status(404).json({
           success: false,
           message:
-            "Selected staff member was not found, inactive, or does not belong to this pump.",
+            "Selected employee was not found, is inactive, or does not belong to this pump.",
         });
       }
 
@@ -4486,6 +4485,8 @@ export const getNozzleReadings =
         pumpId,
       };
 
+      const filterConditions = [];
+
       /* =====================================
          DATE
       ===================================== */
@@ -4591,8 +4592,18 @@ export const getNozzleReadings =
           });
         }
 
-        query.staffId =
-          normalizedStaffId;
+        filterConditions.push({
+          $or: [
+            {
+              staffId:
+                normalizedStaffId,
+            },
+            {
+              employeeId:
+                normalizedStaffId,
+            },
+          ],
+        });
       }
 
       /* =====================================
@@ -4669,22 +4680,28 @@ export const getNozzleReadings =
           });
         }
 
-        query.$or = [
-          {
-            paymentMethod:
-              cleanPayment,
-          },
+        filterConditions.push({
+          $or: [
+            {
+              paymentMethod:
+                cleanPayment,
+            },
 
-          {
-            "payments.method":
-              cleanPayment,
-          },
-        ];
+            {
+              "payments.method":
+                cleanPayment,
+            },
+          ],
+        });
       }
 
       /* =====================================
          DATABASE
       ===================================== */
+
+      if (filterConditions.length > 0) {
+        query.$and = filterConditions;
+      }
 
       const [
         totalRecords,
@@ -4704,6 +4721,10 @@ export const getNozzleReadings =
           .populate(
             "staffId",
             "name email role active"
+          )
+          .populate(
+            "employeeId",
+            "name status"
           )
           .populate(
             "createdBy",
@@ -4742,6 +4763,13 @@ export const getNozzleReadings =
                 ? reading.staffId
                 : null;
 
+            const employee =
+              reading.employeeId &&
+              typeof reading.employeeId ===
+                "object"
+                ? reading.employeeId
+                : null;
+
             const existingPayments =
               getExistingPaymentBreakdown(
                 reading
@@ -4773,6 +4801,11 @@ export const getNozzleReadings =
                 reading.staffId ||
                 null,
 
+              employeeId:
+                employee?._id ||
+                reading.employeeId ||
+                null,
+
               /* =============================
                  NOZZLE
               ============================= */
@@ -4797,6 +4830,7 @@ export const getNozzleReadings =
 
               staffName:
                 reading.staffName ||
+                employee?.name ||
                 staff?.name ||
                 staff?.email ||
                 "Staff",

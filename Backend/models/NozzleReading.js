@@ -52,7 +52,14 @@ const nozzleReadingSchema =
       staffId: {
         type: mongoose.Schema.Types.ObjectId,
         ref: "User",
-        required: true,
+        default: null,
+        index: true,
+      },
+
+      employeeId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Employee",
+        default: null,
         index: true,
       },
 

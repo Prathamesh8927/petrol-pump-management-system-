@@ -355,6 +355,20 @@ const getNozzleNumber = (reading) => {
 
 const getStaffId = (reading) => {
   if (
+    reading?.employeeId &&
+    typeof reading.employeeId === "object"
+  ) {
+    return (
+      reading.employeeId?._id ||
+      ""
+    );
+  }
+
+  if (reading?.employeeId) {
+    return reading.employeeId;
+  }
+
+  if (
     reading?.staffId &&
     typeof reading.staffId === "object"
   ) {
@@ -370,6 +384,7 @@ const getStaffId = (reading) => {
 const getStaffName = (reading) => {
   return (
     reading?.staffName ||
+    reading?.employeeId?.name ||
     reading?.staffId?.name ||
     reading?.staffId?.fullName ||
     reading?.staffId?.email ||
@@ -1227,10 +1242,10 @@ const ReadingHistory = () => {
       readings.forEach(
         (reading) => {
           const staff =
-            reading?.staffId &&
-            typeof reading.staffId ===
+            reading?.employeeId &&
+            typeof reading.employeeId ===
               "object"
-              ? reading.staffId
+              ? reading.employeeId
               : {};
 
           const id = String(

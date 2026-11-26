@@ -435,9 +435,10 @@ const ReadingHistory = () => {
                         {/* STAFF */}
 
                         <td>
-                          {staff.name ||
+                          {reading.staffName ||
+                            reading.employeeId?.name ||
+                            staff.name ||
                             staff.email ||
-                            reading.staffName ||
                             "-"}
                         </td>
 

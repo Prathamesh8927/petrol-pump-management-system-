@@ -8,6 +8,7 @@ import FuelPrice from "../models/FuelPrice.js";
 import FuelStock from "../models/FuelStock.js";
 import Sale from "../models/Sale.js";
 import User from "../models/User.js";
+import Employee from "../models/Employee.js";
 import AuditLog from "../models/AuditLog.js";
 import Pump from "../models/Pump.js";
 
@@ -18,12 +19,6 @@ import {
 /* =========================================================
    CONSTANTS
 ========================================================= */
-
-const ALLOWED_STAFF_ROLES = new Set([
-  "owner",
-  "manager",
-  "staff",
-]);
 
 const STAFF_PAYMENT_ROLES = new Set([
   "staff",
@@ -264,10 +259,10 @@ export const createPayment = async (
         body.nozzleId
       );
 
-    const staffId =
+    const employeeId =
       asObjectId(
-        body.staffId ||
-          body.employeeId
+        body.employeeId ||
+          body.staffId
       );
 
     const shiftName =
@@ -300,12 +295,12 @@ export const createPayment = async (
 
     if (
       !nozzleId ||
-      !staffId
+      !employeeId
     ) {
       return res.status(400).json({
         success: false,
         message:
-          "Valid nozzle and staff member are required.",
+          "Valid nozzle and employee are required.",
       });
     }
 
@@ -363,7 +358,7 @@ export const createPayment = async (
 
     const [
       pump,
-      staff,
+      employee,
       nozzle,
     ] = await Promise.all([
       Pump.findById(
@@ -374,18 +369,13 @@ export const createPayment = async (
         )
         .lean(),
 
-      User.findOne({
-        _id: staffId,
+      Employee.findOne({
+        _id: employeeId,
         pumpId,
-        active: true,
-        role: {
-          $in: [
-            ...ALLOWED_STAFF_ROLES,
-          ],
-        },
+        status: "active",
       })
         .select(
-          "_id name email"
+          "_id name userId status"
         )
         .lean(),
 
@@ -421,11 +411,11 @@ export const createPayment = async (
       });
     }
 
-    if (!staff) {
+    if (!employee) {
       return res.status(404).json({
         success: false,
         message:
-          "Selected staff member was not found or is inactive.",
+          "Selected employee was not found, is inactive, or does not belong to this pump.",
       });
     }
 
@@ -580,18 +570,21 @@ export const createPayment = async (
         pumpId,
 
         employeeId:
-          staff._id,
+          employee.userId ||
+          userId,
 
         userId,
 
         employeeName:
           String(
-            staff.name ||
-              staff.email ||
-              "Staff"
+            employee.name ||
+              "Employee"
           )
             .trim()
             .slice(0, 150),
+
+        nozzleEmployeeId:
+          employee._id,
 
         paymentProvider:
           pump.paymentConfig
@@ -2224,7 +2217,13 @@ const finalizePaidPayment =
                     payment.shiftName,
 
                   staffId:
-                    payment.employeeId,
+                    payment.nozzleEmployeeId
+                      ? null
+                      : payment.employeeId,
+
+                  employeeId:
+                    payment.nozzleEmployeeId ||
+                    null,
 
                   staffName:
                     payment.employeeName,
@@ -2257,6 +2256,7 @@ const finalizePaidPayment =
                     payment.note,
 
                   createdBy:
+                    payment.userId ||
                     payment.employeeId,
                 },
               ],

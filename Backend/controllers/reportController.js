@@ -501,6 +501,7 @@ const buildReport = async (
           "nozzleId",
           "shiftName",
           "staffId",
+          "employeeId",
           "staffName",
           "fuelType",
           "openingReading",

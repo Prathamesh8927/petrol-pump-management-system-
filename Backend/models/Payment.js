@@ -38,6 +38,13 @@ const paymentSchema = new mongoose.Schema(
       maxlength: 150,
     },
 
+    nozzleEmployeeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Employee",
+      default: null,
+      immutable: true,
+    },
+
     /* =====================================================
        TRANSACTION TYPE
     ===================================================== */

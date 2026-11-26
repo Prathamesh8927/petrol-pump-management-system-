@@ -31,7 +31,9 @@ import {
   getFuelPrice,
 } from "../../services/fuelService";
 
-import api from "../../services/api";
+import {
+  getEmployees,
+} from "../../services/expenseService";
 
 /* =====================================================
    CONSTANTS
@@ -51,12 +53,6 @@ const SHIFT_OPTIONS = [
     label: "Night Shift",
   },
 ];
-
-const ALLOWED_STAFF_ROLES = new Set([
-  "owner",
-  "manager",
-  "staff",
-]);
 
 const PAYMENT_METHODS = new Set([
   "cash",
@@ -266,10 +262,10 @@ const normalizePayments = (
 };
 
 /* =====================================================
-   NORMALIZE USERS RESPONSE
+   NORMALIZE EMPLOYEES RESPONSE
 ===================================================== */
 
-const normalizeUsersResponse = (
+const normalizeEmployeesResponse = (
   response
 ) => {
   const data =
@@ -284,18 +280,18 @@ const normalizeUsersResponse = (
 
   if (
     Array.isArray(
-      data?.users
+      data?.employees
     )
   ) {
-    return data.users;
+    return data.employees;
   }
 
   if (
     Array.isArray(
-      data?.data?.users
+      data?.data?.employees
     )
   ) {
-    return data.data.users;
+    return data.data.employees;
   }
 
   if (
@@ -433,203 +429,31 @@ const normalizeReadingHistory = (
 };
 
 /* =====================================================
-   NORMALIZE ROLE
+   GET EMPLOYEE ID
 ===================================================== */
 
-const normalizeRole = (
-  user
-) => {
-  return String(
-    user?.role ||
-      user?.userRole ||
-      user?.accountRole ||
-      ""
-  )
-    .trim()
-    .toLowerCase();
-};
-
-/* =====================================================
-   CHECK USER ACTIVE
-===================================================== */
-
-const isUserActive = (
-  user
-) => {
-  if (
-    user?.active === false ||
-    user?.active === "false"
-  ) {
-    return false;
-  }
-
-  if (
-    user?.isActive === false ||
-    user?.isActive === "false"
-  ) {
-    return false;
-  }
-
-  const status =
-    String(
-      user?.status ||
-        ""
-    )
-      .trim()
-      .toLowerCase();
-
-  if (
-    status === "inactive" ||
-    status === "disabled" ||
-    status === "deactivated" ||
-    status === "blocked"
-  ) {
-    return false;
-  }
-
-  return true;
-};
-
-/* =====================================================
-   CHECK ELIGIBLE STAFF
-===================================================== */
-
-const isEligibleStaff = (
-  user
-) => {
-  if (
-    !user ||
-    typeof user !==
-      "object"
-  ) {
-    return false;
-  }
-
-  const role =
-    normalizeRole(
-      user
-    );
-
-  if (
-    !ALLOWED_STAFF_ROLES.has(
-      role
-    )
-  ) {
-    return false;
-  }
-
-  return isUserActive(
-    user
-  );
-};
-
-/* =====================================================
-   GET USER ID
-===================================================== */
-
-const getUserId = (
-  user
+const getEmployeeId = (
+  employee
 ) => {
   return (
-    user?._id ||
-    user?.id ||
-    user?.userId ||
+    employee?._id ||
+    employee?.id ||
     null
   );
 };
 
 /* =====================================================
-   GET USER DISPLAY NAME
+   GET EMPLOYEE DISPLAY NAME
 ===================================================== */
 
-const getUserDisplayName = (
-  user
+const getEmployeeDisplayName = (
+  employee
 ) => {
   return (
-    user?.name ||
-    user?.fullName ||
-    user?.username ||
-    user?.email ||
-    "Unnamed User"
+    employee?.name?.trim() ||
+    "Unnamed Employee"
   );
 };
-
-/* =====================================================
-   GET AUTHENTICATED USER FALLBACK
-===================================================== */
-
-const getStoredAuthenticatedUser =
-  () => {
-    const possibleKeys = [
-      "user",
-      "currentUser",
-      "authUser",
-      "loggedInUser",
-      "userData",
-    ];
-
-    for (
-      const key of possibleKeys
-    ) {
-      try {
-        const localValue =
-          localStorage.getItem(
-            key
-          );
-
-        if (localValue) {
-          const parsed =
-            JSON.parse(
-              localValue
-            );
-
-          if (
-            parsed &&
-            typeof parsed ===
-              "object"
-          ) {
-            return (
-              parsed?.user ||
-              parsed?.data?.user ||
-              parsed
-            );
-          }
-        }
-      } catch {
-        // Continue checking.
-      }
-
-      try {
-        const sessionValue =
-          sessionStorage.getItem(
-            key
-          );
-
-        if (sessionValue) {
-          const parsed =
-            JSON.parse(
-              sessionValue
-            );
-
-          if (
-            parsed &&
-            typeof parsed ===
-              "object"
-          ) {
-            return (
-              parsed?.user ||
-              parsed?.data?.user ||
-              parsed
-            );
-          }
-        }
-      } catch {
-        // Continue checking.
-      }
-    }
-
-    return null;
-  };
 
 /* =====================================================
    GET READING ID
@@ -670,10 +494,8 @@ const getReadingStaffId = (
   reading
 ) => {
   return (
-    reading?.staffId?._id ||
-    reading?.staffId ||
-    reading?.staff?._id ||
-    reading?.staff?.id ||
+    reading?.employeeId?._id ||
+    reading?.employeeId ||
     null
   );
 };
@@ -1133,38 +955,43 @@ const AddReading = () => {
           );
 
           const response =
-            await api.get(
-              "/settings/users"
-            );
+            await getEmployees();
 
           if (!mounted) {
             return;
           }
 
-          const users =
-            normalizeUsersResponse(
+          const employees =
+            normalizeEmployeesResponse(
               response
             );
 
           let activeStaff =
-            users.filter(
-              isEligibleStaff
+            employees.filter(
+              (employee) =>
+                employee &&
+                String(
+                  employee.status || ""
+                ).toLowerCase() ===
+                  "active" &&
+                String(
+                  employee.name || ""
+                ).trim() &&
+                getEmployeeId(employee)
             );
 
           const uniqueStaff =
             new Map();
 
           activeStaff.forEach(
-            (user) => {
+            (employee) => {
               const id =
-                getUserId(
-                  user
-                );
+                getEmployeeId(employee);
 
               if (id) {
                 uniqueStaff.set(
                   String(id),
-                  user
+                  employee
                 );
               }
             }
@@ -1174,34 +1001,6 @@ const AddReading = () => {
             Array.from(
               uniqueStaff.values()
             );
-
-          if (
-            activeStaff.length ===
-            0
-          ) {
-            const currentUser =
-              getStoredAuthenticatedUser();
-
-            if (
-              currentUser &&
-              isEligibleStaff(
-                currentUser
-              )
-            ) {
-              const currentId =
-                getUserId(
-                  currentUser
-                );
-
-              if (
-                currentId
-              ) {
-                activeStaff = [
-                  currentUser,
-                ];
-              }
-            }
-          }
 
           setStaff(
             activeStaff
@@ -1216,9 +1015,7 @@ const AddReading = () => {
               activeStaff[0];
 
             const onlyStaffId =
-              getUserId(
-                onlyStaff
-              );
+              getEmployeeId(onlyStaff);
 
             if (
               onlyStaffId
@@ -1269,38 +1066,7 @@ const AddReading = () => {
             );
           }
 
-          const currentUser =
-            getStoredAuthenticatedUser();
-
-          if (
-            currentUser &&
-            isEligibleStaff(
-              currentUser
-            )
-          ) {
-            const currentId =
-              getUserId(
-                currentUser
-              );
-
-            if (
-              currentId
-            ) {
-              setStaff([
-                currentUser,
-              ]);
-
-              setStaffId(
-                String(
-                  currentId
-                )
-              );
-            } else {
-              setStaff([]);
-            }
-          } else {
-            setStaff([]);
-          }
+          setStaff([]);
         } finally {
           if (mounted) {
             setStaffLoading(
@@ -1650,11 +1416,9 @@ const AddReading = () => {
     useMemo(
       () =>
         staff.find(
-          (user) =>
+          (employee) =>
             String(
-              getUserId(
-                user
-              )
+              getEmployeeId(employee)
             ) ===
             String(
               staffId
@@ -2331,7 +2095,7 @@ const AddReading = () => {
 
       if (!staffId) {
         toast.error(
-          "Please select the staff member."
+          "Please select an employee."
         );
 
         return;
@@ -2339,36 +2103,19 @@ const AddReading = () => {
 
       if (!selectedStaff) {
         toast.error(
-          "Selected staff member was not found."
-        );
-
-        return;
-      }
-
-      const selectedRole =
-        normalizeRole(
-          selectedStaff
-        );
-
-      if (
-        !ALLOWED_STAFF_ROLES.has(
-          selectedRole
-        )
-      ) {
-        toast.error(
-          "Selected user is not allowed to enter nozzle readings."
+          "Selected employee was not found. Please choose an active employee."
         );
 
         return;
       }
 
       if (
-        !isUserActive(
-          selectedStaff
-        )
+        String(
+          selectedStaff.status || ""
+        ).toLowerCase() !== "active"
       ) {
         toast.error(
-          "Selected staff member is inactive."
+          "Selected employee is inactive. Please choose an active employee."
         );
 
         return;
@@ -2646,7 +2393,7 @@ const AddReading = () => {
             closingReading:
               closing,
 
-            staffId,
+            employeeId: staffId,
 
             readingTime,
 
@@ -2729,7 +2476,7 @@ const AddReading = () => {
 
               shiftName,
 
-              staffId,
+              employeeId: staffId,
 
               closingReading:
                 closing,
@@ -2765,7 +2512,7 @@ const AddReading = () => {
 
             shiftName,
 
-            staffId,
+            employeeId: staffId,
 
             closingReading:
               closing,
@@ -3407,7 +3154,7 @@ const AddReading = () => {
                   <label
                     htmlFor="reading-staff"
                   >
-                    Staff *
+                    Employee *
                   </label>
 
                   <select
@@ -3435,53 +3182,37 @@ const AddReading = () => {
                         ? "Loading staff..."
                         : staff.length ===
                             0
-                          ? "No active staff available"
-                          : "Select Staff"}
+                          ? "No employees found. Please add employees first."
+                          : "Select Employee"}
                     </option>
 
                     {staff.map(
                       (
-                        user
+                        employee
                       ) => {
 
-                        const role =
-                          normalizeRole(
-                            user
-                          ) ||
-                          "staff";
-
                         const displayName =
-                          getUserDisplayName(
-                            user
+                          getEmployeeDisplayName(
+                            employee
                           );
 
-                        const userId =
-                          getUserId(
-                            user
+                        const employeeId =
+                          getEmployeeId(
+                            employee
                           );
 
                         return (
                           <option
                             key={
-                              userId
+                              employeeId
                             }
                             value={
-                              userId
+                              employeeId
                             }
                           >
                             {
                               displayName
-                            }{" "}
-                            (
-                            {role
-                              .charAt(
-                                0
-                              )
-                              .toUpperCase() +
-                              role.slice(
-                                1
-                              )}
-                            )
+                            }
                           </option>
                         );
                       }
@@ -3504,9 +3235,7 @@ const AddReading = () => {
                             0.85,
                         }}
                       >
-                        No active staff are
-                        available for nozzle
-                        reading.
+                        No employees found. Please add employees first.
                       </small>
                     )}
 
@@ -3526,7 +3255,7 @@ const AddReading = () => {
                         {
                           staff.length
                         }{" "}
-                        eligible employee
+                        active employee
                         {staff.length !==
                         1
                           ? "s"
@@ -3564,35 +3293,18 @@ const AddReading = () => {
                 >
 
                   <strong>
-                    Shift Staff:
+                    Shift Employee:
                   </strong>{" "}
 
                   {
-                    getUserDisplayName(
+                    getEmployeeDisplayName(
                       selectedStaff
                     )
                   }
 
-                  {" • "}
-
-                  {(
-                    normalizeRole(
-                      selectedStaff
-                    ) ||
-                    "staff"
-                  )
-                    .charAt(
-                      0
-                    )
-                    .toUpperCase() +
-                    (
-                      normalizeRole(
-                        selectedStaff
-                      ) ||
-                      "staff"
-                    ).slice(
-                      1
-                    )}
+                  {selectedStaff.designation
+                    ? ` • ${selectedStaff.designation}`
+                    : ""}
 
                 </div>
               )}
@@ -4595,7 +4307,7 @@ const AddReading = () => {
                       </strong>{" "}
                       {
                         selectedStaff
-                          ? getUserDisplayName(
+                          ? getEmployeeDisplayName(
                               selectedStaff
                             )
                           : "-"
