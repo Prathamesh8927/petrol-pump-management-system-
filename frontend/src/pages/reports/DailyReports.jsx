@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -14,6 +16,8 @@ import {
 } from "jspdf";
 
 import autoTable from "jspdf-autotable";
+
+import ReportCharts from "../../components/ReportCharts";
 
 import {
   getDailyReport,
@@ -68,6 +72,13 @@ const DailyReport = () => {
     loading,
     setLoading,
   ] = useState(true);
+
+  const [
+    reportError,
+    setReportError,
+  ] = useState("");
+
+  const reportRequestId = useRef(0);
 
 
   const [
@@ -757,49 +768,46 @@ const DailyReport = () => {
      LOAD DAILY REPORT
   ========================================================= */
 
-  const loadReport =
+  const loadReport = useCallback(
     async () => {
+      const requestId = ++reportRequestId.current;
 
       try {
+        setLoading(true);
+        setReportError("");
 
-        setLoading(
-          true
-        );
+        const data = await getDailyReport(date);
 
-        const data =
-          await getDailyReport(
-            date
-          );
+        if (requestId !== reportRequestId.current) {
+          return;
+        }
 
-        setReport(
-          data?.report ||
-          null
-        );
-
-      } catch (
-        error
-      ) {
+        setReport(data?.report || null);
+      } catch (error) {
+        if (requestId !== reportRequestId.current) {
+          return;
+        }
 
         console.error(
           "LOAD DAILY REPORT ERROR:",
           error
         );
 
-        toast.error(
-          error?.response
-            ?.data
-            ?.message ||
-            "Unable to load daily report"
-        );
+        const message =
+          error?.response?.data?.message ||
+          "Unable to load daily report";
 
+        setReport(null);
+        setReportError(message);
+        toast.error(message);
       } finally {
-
-        setLoading(
-          false
-        );
-
+        if (requestId === reportRequestId.current) {
+          setLoading(false);
+        }
       }
-    };
+    },
+    [date]
+  );
 
 
   /* =========================================================
@@ -808,11 +816,7 @@ const DailyReport = () => {
 
   useEffect(
     () => {
-
-      loadReport();
-
       loadPumpSettings();
-
     },
     []
   );
@@ -822,18 +826,17 @@ const DailyReport = () => {
      LOAD REPORT WHEN DATE CHANGES
   ========================================================= */
 
-  useEffect(
-    () => {
+  useEffect(() => {
+    if (!date) {
+      return undefined;
+    }
 
-      if (!date) {
-        return;
-      }
+    loadReport();
 
-      loadReport();
-
-    },
-    [date]
-  );
+    return () => {
+      reportRequestId.current += 1;
+    };
+  }, [date, loadReport]);
 
 
   /* =========================================================
@@ -2824,6 +2827,10 @@ const DailyReport = () => {
     report?.summary ||
     {};
 
+  const chartSummary =
+    report?.chartSummary ||
+    {};
+
 
   return (
 
@@ -2910,6 +2917,28 @@ const DailyReport = () => {
 
         </div>
 
+      ) : reportError ? (
+
+        <div
+          className="content-panel daily-report-state daily-report-error-state"
+          role="alert"
+        >
+          <p>{reportError}</p>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={loadReport}
+          >
+            Try again
+          </button>
+        </div>
+
+      ) : !report ? (
+
+        <div className="content-panel daily-report-state">
+          No report data is available for this date.
+        </div>
+
       ) : (
 
         <>
@@ -2985,6 +3014,10 @@ const DailyReport = () => {
 
           </div>
 
+          <ReportCharts
+            summary={chartSummary}
+            includeSalesLedger
+          />
 
           {/* =================================================
               REPORT DETAILS

@@ -36,6 +36,8 @@ import {
   getPumpSettings,
 } from "../../services/settingsService";
 
+import ReportCharts from "../../components/ReportCharts";
+
 /* =====================================================
    EMPTY SUMMARY
 ===================================================== */
@@ -59,6 +61,8 @@ const EMPTY_SUMMARY = {
 
   petrolSold: 0,
   dieselSold: 0,
+  petrolSales: 0,
+  dieselSales: 0,
   totalFuelSold: 0,
 
   netCollection: 0,
@@ -316,6 +320,18 @@ const Dashboard = () => {
                 0
             );
 
+          const petrolSales =
+            Number(
+              dashboardData.petrolSales ??
+                0
+            );
+
+          const dieselSales =
+            Number(
+              dashboardData.dieselSales ??
+                0
+            );
+
           const totalFuelStock =
             Number(
               dashboardData.totalFuelStock ??
@@ -390,6 +406,10 @@ const Dashboard = () => {
             petrolSold,
 
             dieselSold,
+
+            petrolSales,
+
+            dieselSales,
 
             totalFuelSold:
               Number(
@@ -1443,6 +1463,41 @@ const Dashboard = () => {
 
         </div>
 
+      </div>
+
+      {/* =================================================
+          DAILY SALES AND PAYMENT CHARTS
+      ================================================= */}
+
+      <div
+        className="dashboard-section"
+        style={{
+          marginTop: "24px",
+        }}
+      >
+        <div className="dashboard-section-title">
+          <h2>Today&apos;s Sales and Payment Charts</h2>
+          <p>
+            Nozzle sales by fuel type and collections by payment method
+          </p>
+        </div>
+
+        {dashboardLoading ? (
+          <div className="daily-report-state">
+            Loading dashboard charts...
+          </div>
+        ) : (
+          <ReportCharts
+            summary={{
+              petrolSales: summary.petrolSales,
+              dieselSales: summary.dieselSales,
+              cash: summary.cashSales,
+              upi: summary.upiSales,
+              card: summary.cardSales,
+            }}
+            includeSalesLedger
+          />
+        )}
       </div>
 
       {/* =================================================

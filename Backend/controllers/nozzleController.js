@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 
+import Machine from "../models/Machine.js";
 import Nozzle from "../models/Nozzle.js";
 import NozzleReading from "../models/NozzleReading.js";
 import FuelPrice from "../models/FuelPrice.js";
@@ -7,10 +8,14 @@ import FuelStock from "../models/FuelStock.js";
 import Sale from "../models/Sale.js";
 import User from "../models/User.js";
 import Employee from "../models/Employee.js";
+import PaymentCollection from "../models/PaymentCollection.js";
 
 import {
   createDeletedRecord,
 } from "../services/recoveryService.js";
+import {
+  calculateNetNozzleSale,
+} from "../services/nozzleReadingCalculationService.js";
 
 /* =====================================================
    CONSTANTS
@@ -685,36 +690,73 @@ export const getNozzles =
         });
       }
 
-      const nozzles =
-        await Nozzle.find({
+      const query = {
+        pumpId,
+      };
+      const requestedMachineId = req.query.machineId;
+
+      if (requestedMachineId) {
+        if (!mongoose.Types.ObjectId.isValid(requestedMachineId)) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid machine ID.",
+          });
+        }
+
+        const machineExists = await Machine.exists({
+          _id: requestedMachineId,
           pumpId,
-        })
+        });
+
+        if (!machineExists) {
+          return res.status(404).json({
+            success: false,
+            message: "Machine not found.",
+          });
+        }
+
+        query.machineId = requestedMachineId;
+      }
+
+      const [nozzles, machines] = await Promise.all([
+        Nozzle.find(query)
           .sort({
             createdAt: 1,
           })
-          .lean();
+          .lean(),
+        Machine.find({ pumpId })
+          .select("_id name machineNumber")
+          .lean(),
+      ]);
+
+      const machineById = new Map(
+        machines.map((machine) => [
+          String(machine._id),
+          machine,
+        ])
+      );
 
       const normalizedNozzles =
         nozzles.map(
-          (nozzle) => ({
-            ...nozzle,
+          (nozzle) => {
+            const machine = machineById.get(
+              String(nozzle.machineId || "")
+            );
 
-            fuelType:
-              normalizeFuelType(
-                nozzle.fuelType
-              ),
-
-            currentReading:
-              Number(
-                nozzle.currentReading ??
-                  0
-              ),
-
-            status:
-              normalizeStatus(
-                nozzle.status
-              ),
-          })
+            return {
+              ...nozzle,
+              machineId: nozzle.machineId
+                ? String(nozzle.machineId)
+                : "",
+              machineName:
+                machine?.name || nozzle.name || "",
+              machineNumber:
+                machine?.machineNumber || "",
+              fuelType: normalizeFuelType(nozzle.fuelType),
+              currentReading: Number(nozzle.currentReading ?? 0),
+              status: normalizeStatus(nozzle.status),
+            };
+          }
         );
 
       return res.status(200).json({
@@ -745,191 +787,293 @@ export const getNozzles =
    ADD NOZZLE
 ===================================================== */
 
-export const addNozzle =
-  async (
-    req,
-    res
-  ) => {
-    try {
-      const pumpId =
-        getPumpId(req);
+export const addNozzle = async (req, res) => {
+  let session = null;
 
-      if (!pumpId) {
-        return res.status(403).json({
-          success: false,
-          message:
-            "Pump information not found",
-        });
-      }
-
-      const {
-        nozzleNumber,
-        name = "",
-        machineName = "",
-        fuelType,
-        currentReading,
-        openingReading,
-        status,
-      } = req.body || {};
-
-      const cleanNumber =
-        String(
-          nozzleNumber || ""
-        ).trim();
-
-      if (!cleanNumber) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Nozzle number is required",
-        });
-      }
-
-      if (
-        cleanNumber.length >
-        MAX_NOZZLE_NUMBER_LENGTH
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Nozzle number is too long",
-        });
-      }
-
-      const fuel =
-        normalizeFuelType(
-          fuelType
-        );
-
-      if (
-        !ALLOWED_FUEL_TYPES.has(
-          fuel
-        )
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Fuel type must be Petrol or Diesel",
-        });
-      }
-
-      const initialReading =
-        Number(
-          currentReading ??
-            openingReading ??
-            0
-        );
-
-      if (
-        !Number.isFinite(
-          initialReading
-        ) ||
-        initialReading < 0
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Opening reading is invalid",
-        });
-      }
-
-      const cleanName =
-        String(
-          name ||
-            machineName ||
-            ""
-        )
-          .trim()
-          .slice(
-            0,
-            MAX_NAME_LENGTH
-          );
-
-      const normalizedStatus =
-        status === undefined
-          ? "active"
-          : normalizeStatus(
-              status
-            );
-
-      if (
-        !ALLOWED_NOZZLE_STATUS.has(
-          normalizedStatus
-        )
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Invalid nozzle status",
-        });
-      }
-
-      const duplicate =
-        await Nozzle.findOne({
-          pumpId,
-          nozzleNumber:
-            cleanNumber,
-        });
-
-      if (duplicate) {
-        return res.status(409).json({
-          success: false,
-          message:
-            "Nozzle number already exists",
-        });
-      }
-
-      const nozzle =
-        await Nozzle.create({
-          pumpId,
-
-          nozzleNumber:
-            cleanNumber,
-
-          name:
-            cleanName,
-
-          fuelType:
-            fuel,
-
-          currentReading:
-            initialReading,
-
-          status:
-            normalizedStatus,
-        });
-
-      return res.status(201).json({
-        success: true,
-
-        message:
-          "Nozzle added successfully",
-
-        nozzle,
-      });
-    } catch (error) {
-      console.error(
-        "ADD NOZZLE ERROR:",
-        error
-      );
-
-      if (
-        error?.code === 11000
-      ) {
-        return res.status(409).json({
-          success: false,
-          message:
-            "Nozzle number already exists",
-        });
-      }
-
-      return res.status(500).json({
+  try {
+    const pumpId = getPumpId(req);
+    if (!pumpId) {
+      return res.status(403).json({
         success: false,
-        message:
-          "Unable to add nozzle",
+        message: "Pump information not found",
       });
     }
-  };
+
+    const {
+      nozzleNumber,
+      machineId,
+      machineName,
+      fuelType,
+      currentReading,
+      openingReading,
+      status,
+    } = req.body || {};
+
+    if (machineId && !mongoose.Types.ObjectId.isValid(machineId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Select a valid machine.",
+      });
+    }
+
+    const normalizedMachineName = machineId
+      ? ""
+      : String(machineName || "")
+          .trim()
+          .replace(/\s+/g, " ");
+    if (!machineId && !normalizedMachineName) {
+      return res.status(400).json({
+        success: false,
+        message: "Machine name is required.",
+      });
+    }
+    if (normalizedMachineName.length > MAX_NAME_LENGTH) {
+      return res.status(400).json({
+        success: false,
+        message: "Machine name cannot exceed 100 characters.",
+      });
+    }
+
+    const fuel = normalizeFuelType(fuelType);
+    if (!ALLOWED_FUEL_TYPES.has(fuel)) {
+      return res.status(400).json({
+        success: false,
+        message: "Fuel type must be Petrol or Diesel",
+      });
+    }
+
+    const cleanRequestedNumber = String(nozzleNumber || "").trim();
+    if (cleanRequestedNumber.length > MAX_NOZZLE_NUMBER_LENGTH) {
+      return res.status(400).json({
+        success: false,
+        message: "Nozzle number is too long.",
+      });
+    }
+
+    const initialReading = Number(
+      currentReading ?? openingReading ?? 0
+    );
+    if (!Number.isFinite(initialReading) || initialReading < 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Opening reading is invalid",
+      });
+    }
+
+    const normalizedStatus =
+      status === undefined ? "active" : normalizeStatus(status);
+    if (!ALLOWED_NOZZLE_STATUS.has(normalizedStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid nozzle status",
+      });
+    }
+
+    const machineKey = normalizedMachineName.toLowerCase();
+    let nozzle = null;
+    let retryCount = 0;
+    session = await mongoose.startSession();
+
+    while (true) {
+      try {
+        await session.withTransaction(async () => {
+          let targetMachine;
+
+          if (machineId) {
+            targetMachine = await Machine.findOne({
+              _id: machineId,
+              pumpId,
+            })
+              .session(session)
+              .select("_id name");
+          } else {
+            targetMachine = await Machine.findOne({
+              pumpId,
+              nameKey: machineKey,
+            })
+              .session(session)
+              .select("_id name");
+
+            if (!targetMachine) {
+              const [createdMachine] = await Machine.create(
+                [
+                  {
+                    pumpId,
+                    name: normalizedMachineName,
+                    nameKey: machineKey,
+                    createdBy: getUserId(req) || null,
+                    updatedBy: getUserId(req) || null,
+                  },
+                ],
+                { session }
+              );
+              targetMachine = createdMachine;
+            }
+          }
+
+          if (!targetMachine) {
+            const error = new Error("Machine not found.");
+            error.code = "MACHINE_NOT_FOUND";
+            throw error;
+          }
+
+          let cleanNumber = cleanRequestedNumber;
+          if (!cleanNumber) {
+            const prefix = fuel === "diesel" ? "HS" : "MS";
+            const existingNozzles = await Nozzle.find({
+              pumpId,
+              machineId: targetMachine._id,
+            })
+              .session(session)
+              .select("nozzleNumber")
+              .lean();
+            const existingNumbers = new Set(
+              existingNozzles.map((item) =>
+                String(item.nozzleNumber || "").toLowerCase()
+              )
+            );
+            const pattern = new RegExp(`^${prefix}-(\\d+)$`, "i");
+            const highestNumber = existingNozzles.reduce(
+              (highest, item) => {
+                const match = String(item.nozzleNumber || "").match(pattern);
+                return match
+                  ? Math.max(highest, Number(match[1]))
+                  : highest;
+              },
+              0
+            );
+
+            let nextNumber = highestNumber + 1;
+            cleanNumber = `${prefix}-${nextNumber}`;
+            while (existingNumbers.has(cleanNumber.toLowerCase())) {
+              nextNumber += 1;
+              cleanNumber = `${prefix}-${nextNumber}`;
+            }
+          }
+
+          const duplicate = await Nozzle.findOne({
+            pumpId,
+            machineId: targetMachine._id,
+            nozzleNumber: cleanNumber,
+          })
+            .session(session)
+            .select("_id");
+
+          if (duplicate) {
+            const error = new Error(
+              "Nozzle number already exists for this machine."
+            );
+            error.code = "DUPLICATE_NOZZLE_NUMBER";
+            throw error;
+          }
+
+          const [createdNozzle] = await Nozzle.create(
+            [
+              {
+                pumpId,
+                nozzleNumber: cleanNumber,
+                machineId: targetMachine._id,
+                name: targetMachine.name,
+                fuelType: fuel,
+                currentReading: initialReading,
+                status: normalizedStatus,
+              },
+            ],
+            { session }
+          );
+          nozzle = createdNozzle;
+        });
+
+        break;
+      } catch (error) {
+        const duplicateFields =
+          error?.keyPattern ||
+          error?.writeErrors?.[0]?.err?.keyPattern ||
+          {};
+        const duplicateIndex = String(error?.message || "");
+        const duplicateMachineName =
+          error?.code === 11000 &&
+          (duplicateFields.nameKey ||
+            duplicateIndex.includes("uniq_machine_pump_name"));
+        const duplicateMachineScopedNumber =
+          (duplicateFields.machineId &&
+            duplicateFields.nozzleNumber) ||
+          duplicateIndex.includes("uniq_nozzle_machine_number");
+        const duplicateGeneratedNumber =
+          error?.code === 11000 &&
+          !cleanRequestedNumber &&
+          duplicateMachineScopedNumber;
+
+        if (
+          retryCount < 3 &&
+          (duplicateMachineName || duplicateGeneratedNumber)
+        ) {
+          retryCount += 1;
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: "Nozzle added successfully",
+      nozzle,
+    });
+  } catch (error) {
+    console.error("ADD NOZZLE ERROR:", error);
+
+    if (error?.code === "MACHINE_NOT_FOUND") {
+      return res.status(404).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
+    if (
+      error?.code === "DUPLICATE_NOZZLE_NUMBER" ||
+      error?.code === 11000
+    ) {
+      const duplicateFields =
+        error?.keyPattern ||
+        error?.writeErrors?.[0]?.err?.keyPattern ||
+        {};
+
+      const obsoletePumpWideIndex =
+        error?.code === 11000 &&
+        ((duplicateFields.pumpId &&
+          duplicateFields.nozzleNumber &&
+          !duplicateFields.machineId) ||
+          String(error?.message || "").includes(
+            "uniq_nozzle_pump_number"
+          ));
+      if (obsoletePumpWideIndex) {
+        return res.status(503).json({
+          success: false,
+          message:
+            "The nozzle database index is outdated. An administrator must run `npm run migrate:machine-nozzles` from the Backend directory.",
+        });
+      }
+
+      return res.status(409).json({
+        success: false,
+        message: duplicateFields.nameKey
+          ? "Machine name already exists for this pump."
+          : "Nozzle number already exists for this machine.",
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to add nozzle",
+    });
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
+  }
+};
 
 
 /* =====================================================
@@ -984,6 +1128,7 @@ export const updateNozzle =
 
       const {
         nozzleNumber,
+        machineId,
         name,
         machineName,
         fuelType,
@@ -991,13 +1136,59 @@ export const updateNozzle =
         status,
       } = req.body || {};
 
-      if (
-        nozzleNumber !== undefined
-      ) {
-        const cleanNumber =
-          String(
-            nozzleNumber
-          ).trim();
+      let targetMachine = null;
+      if (machineId !== undefined) {
+        if (!mongoose.Types.ObjectId.isValid(machineId)) {
+          return res.status(400).json({
+            success: false,
+            message: "Select a valid machine.",
+          });
+        }
+
+        targetMachine = await Machine.findOne({
+          _id: machineId,
+          pumpId,
+        }).select("_id name");
+
+        if (!targetMachine) {
+          return res.status(404).json({
+            success: false,
+            message: "Machine not found.",
+          });
+        }
+
+        if (String(nozzle.machineId || "") !== String(targetMachine._id)) {
+          const [historicalReading, historicalSale] = await Promise.all([
+            NozzleReading.exists({
+              pumpId,
+              nozzleId: nozzle._id,
+            }),
+            Sale.exists({
+              pumpId,
+              nozzleId: nozzle._id,
+            }),
+          ]);
+
+          if (historicalReading || historicalSale) {
+            return res.status(409).json({
+              success: false,
+              message:
+                "A nozzle with historical readings or sales cannot be moved to another machine.",
+            });
+          }
+
+          nozzle.machineId = targetMachine._id;
+          nozzle.name = targetMachine.name;
+        }
+      } else if (nozzle.machineId) {
+        targetMachine = await Machine.findOne({
+          _id: nozzle.machineId,
+          pumpId,
+        }).select("_id name");
+      }
+
+      if (nozzleNumber !== undefined) {
+        const cleanNumber = String(nozzleNumber).trim();
 
         if (!cleanNumber) {
           return res.status(400).json({
@@ -1018,48 +1209,46 @@ export const updateNozzle =
           });
         }
 
-        const duplicate =
-          await Nozzle.findOne({
-            pumpId,
-            nozzleNumber:
-              cleanNumber,
+        nozzle.nozzleNumber =
+          cleanNumber;
+      }
 
-            _id: {
-              $ne:
-                nozzle._id,
-            },
-          });
+      if (targetMachine && (
+        nozzleNumber !== undefined ||
+        machineId !== undefined
+      )) {
+        const duplicate = await Nozzle.findOne({
+          pumpId,
+          machineId: targetMachine._id,
+          nozzleNumber: nozzle.nozzleNumber,
+          _id: { $ne: nozzle._id },
+        });
 
         if (duplicate) {
           return res.status(409).json({
             success: false,
-            message:
-              "Nozzle number already exists",
+            message: "Nozzle number already exists for this machine.",
           });
         }
-
-        nozzle.nozzleNumber =
-          cleanNumber;
       }
 
       if (
         name !== undefined ||
         machineName !== undefined
       ) {
-        const value =
-          name !== undefined
-            ? name
-            : machineName;
+        if (targetMachine) {
+          nozzle.name = targetMachine.name;
+        } else {
+          const value =
+            name !== undefined
+              ? name
+              : machineName;
 
-        nozzle.name =
-          String(
-            value || ""
-          )
-            .trim()
-            .slice(
-              0,
-              MAX_NAME_LENGTH
-            );
+          nozzle.name =
+            String(value || "")
+              .trim()
+              .slice(0, MAX_NAME_LENGTH);
+        }
       }
 
       if (
@@ -1088,19 +1277,22 @@ export const updateNozzle =
             nozzle.fuelType
           )
         ) {
-          const historicalReading =
-            await NozzleReading.exists({
+          const [historicalReading, historicalSale] = await Promise.all([
+            NozzleReading.exists({
               pumpId,
+              nozzleId: nozzle._id,
+            }),
+            Sale.exists({
+              pumpId,
+              nozzleId: nozzle._id,
+            }),
+          ]);
 
-              nozzleId:
-                nozzle._id,
-            });
-
-          if (historicalReading) {
+          if (historicalReading || historicalSale) {
             return res.status(409).json({
               success: false,
               message:
-                "Fuel type cannot be changed because this nozzle has historical readings.",
+                "Fuel type cannot be changed because this nozzle has historical readings or sales.",
             });
           }
 
@@ -1170,7 +1362,7 @@ export const updateNozzle =
         return res.status(409).json({
           success: false,
           message:
-            "Nozzle number already exists",
+            "Nozzle number already exists for this machine.",
         });
       }
 
@@ -1279,6 +1471,20 @@ export const deleteNozzle =
             error.code =
               "NOZZLE_HAS_READINGS";
 
+            throw error;
+          }
+
+          const hasPaymentRecords =
+            await PaymentCollection.exists({
+              pumpId,
+              nozzleIds: nozzle._id,
+            }).session(session);
+
+          if (hasPaymentRecords) {
+            const error = new Error(
+              "Nozzle is linked to payment history"
+            );
+            error.code = "NOZZLE_HAS_PAYMENTS";
             throw error;
           }
 
@@ -1400,6 +1606,17 @@ export const deleteNozzle =
         });
       }
 
+      if (
+        error?.code ===
+        "NOZZLE_HAS_PAYMENTS"
+      ) {
+        return res.status(409).json({
+          success: false,
+          message:
+            "Nozzle has payment history and cannot be deleted.",
+        });
+      }
+
       return res.status(500).json({
         success: false,
         message:
@@ -1465,12 +1682,15 @@ export const addNozzleReading =
 
       const {
         nozzleId,
+        machineId: requestedMachineId,
+        fuelType: requestedFuelType,
         shiftName,
         shift,
         employeeId,
         staffId,
         closingReading,
         reading,
+        testLitres,
         readingDate,
         date,
         readingTime,
@@ -1637,6 +1857,21 @@ export const addNozzleReading =
         });
       }
 
+      const requestedTestLitres =
+        testLitres === undefined
+          ? 0
+          : toNonNegativeNumber(testLitres);
+
+      if (requestedTestLitres === null) {
+        return res.status(400).json({
+          success: false,
+          message: "Test litres must be a valid non-negative number.",
+        });
+      }
+
+      const finalTestLitres =
+        roundToTwo(requestedTestLitres);
+
       /* =====================================
          TRANSACTION
       ===================================== */
@@ -1675,6 +1910,18 @@ export const addNozzleReading =
             error.code =
               "NOZZLE_NOT_FOUND_OR_INACTIVE";
 
+            throw error;
+          }
+
+          if (
+            requestedMachineId !== undefined &&
+            String(nozzle.machineId || "") !==
+              String(requestedMachineId)
+          ) {
+            const error = new Error(
+              "Selected nozzle does not belong to the selected machine."
+            );
+            error.code = "NOZZLE_MACHINE_MISMATCH";
             throw error;
           }
 
@@ -1737,7 +1984,12 @@ export const addNozzleReading =
           if (
             !ALLOWED_FUEL_TYPES.has(
               fuelType
-            )
+            ) ||
+            (requestedFuelType !==
+              undefined &&
+              normalizeFuelType(
+                requestedFuelType
+              ) !== fuelType)
           ) {
             const error =
               new Error(
@@ -1795,26 +2047,17 @@ export const addNozzleReading =
             throw error;
           }
 
-          /* =================================
-             LITRES
-          ================================= */
+          const grossLitres =
+            roundToTwo(finalReading - opening);
 
-          const litresSold =
-            roundToTwo(
-              finalReading -
-                opening
-            );
-
-          if (
-            litresSold <= 0
-          ) {
+          if (finalTestLitres > grossLitres) {
             const error =
               new Error(
-                "Invalid litres sold"
+                "Test litres cannot exceed gross litres."
               );
 
             error.code =
-              "INVALID_LITRES_SOLD";
+              "TEST_EXCEEDS_GROSS_LITRES";
 
             throw error;
           }
@@ -1901,11 +2144,17 @@ export const addNozzleReading =
              TOTAL
           ================================= */
 
-          const totalAmount =
-            roundToTwo(
-              litresSold *
-                pricePerLitre
-            );
+          const saleAmounts =
+            calculateNetNozzleSale({
+              grossLitres,
+              testLitres: finalTestLitres,
+              pricePerLitre,
+            });
+          const {
+            testLitres: savedTestLitres,
+            litresSold,
+            totalAmount,
+          } = saleAmounts;
 
           /* =================================
              PAYMENT BREAKDOWN
@@ -2058,6 +2307,9 @@ export const addNozzleReading =
 
                   closingReading:
                     finalReading,
+
+                  testLitres:
+                    savedTestLitres,
 
                   litresSold,
 
@@ -2255,6 +2507,11 @@ export const addNozzleReading =
 
             litresSold,
 
+            grossLitres,
+
+            testLitres:
+              savedTestLitres,
+
             fuelType,
 
             pricePerLitre,
@@ -2340,6 +2597,14 @@ export const addNozzleReading =
           transactionResult
             .litresSold,
 
+        grossLitres:
+          transactionResult
+            .grossLitres,
+
+        testLitres:
+          transactionResult
+            .testLitres,
+
         fuelType:
           transactionResult
             .fuelType,
@@ -2417,6 +2682,16 @@ export const addNozzleReading =
 
       if (
         error?.code ===
+        "NOZZLE_MACHINE_MISMATCH"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: error.message,
+        });
+      }
+
+      if (
+        error?.code ===
         "INVALID_FUEL_TYPE"
       ) {
         return res.status(400).json({
@@ -2456,6 +2731,18 @@ export const addNozzleReading =
           success: false,
           message:
             "Invalid litres sold",
+        });
+      }
+
+      if (
+        error?.code ===
+          "INVALID_TEST_LITRES" ||
+        error?.code ===
+          "TEST_EXCEEDS_GROSS_LITRES"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: error.message,
         });
       }
 
@@ -2766,6 +3053,9 @@ export const updateNozzleReading =
       const {
         closingReading,
         reading,
+        testLitres,
+        machineId: requestedMachineId,
+        fuelType: requestedFuelType,
         staffId,
         employeeId,
         paymentMethod,
@@ -2801,6 +3091,22 @@ export const updateNozzleReading =
               "Enter valid closing reading",
           });
         }
+      }
+
+      let requestedTestLitres = null;
+      if (testLitres !== undefined) {
+        requestedTestLitres =
+          toNonNegativeNumber(testLitres);
+
+        if (requestedTestLitres === null) {
+          return res.status(400).json({
+            success: false,
+            message: "Test litres must be a valid non-negative number.",
+          });
+        }
+
+        requestedTestLitres =
+          roundToTwo(requestedTestLitres);
       }
 
       let finalPayment =
@@ -2975,23 +3281,29 @@ export const updateNozzleReading =
             throw error;
           }
 
-          const newLitres =
-            roundToTwo(
-              newClosing -
-                opening
+          const grossLitres =
+            roundToTwo(newClosing - opening);
+          const oldTestLitres =
+            toNonNegativeNumber(existingReading.testLitres ?? 0);
+
+          if (oldTestLitres === null) {
+            const error = new Error(
+              "Existing test litres are invalid."
             );
+            error.code = "INVALID_EXISTING_READING";
+            throw error;
+          }
 
-          if (
-            newLitres <= 0
-          ) {
-            const error =
-              new Error(
-                "Invalid litres sold"
-              );
+          const newTestLitres =
+            requestedTestLitres === null
+              ? oldTestLitres
+              : requestedTestLitres;
 
-            error.code =
-              "INVALID_UPDATED_LITRES";
-
+          if (newTestLitres > grossLitres) {
+            const error = new Error(
+              "Test litres cannot exceed gross litres."
+            );
+            error.code = "TEST_EXCEEDS_GROSS_LITRES";
             throw error;
           }
 
@@ -3105,6 +3417,18 @@ export const updateNozzleReading =
             throw error;
           }
 
+          if (
+            requestedMachineId !== undefined &&
+            String(nozzle.machineId || "") !==
+              String(requestedMachineId)
+          ) {
+            const error = new Error(
+              "Selected nozzle does not belong to the selected machine."
+            );
+            error.code = "NOZZLE_MACHINE_MISMATCH";
+            throw error;
+          }
+
           const fuelType =
             normalizeFuelType(
               existingReading.fuelType ||
@@ -3114,7 +3438,12 @@ export const updateNozzleReading =
           if (
             !ALLOWED_FUEL_TYPES.has(
               fuelType
-            )
+            ) ||
+            (requestedFuelType !==
+              undefined &&
+              normalizeFuelType(
+                requestedFuelType
+              ) !== fuelType)
           ) {
             const error =
               new Error(
@@ -3236,29 +3565,127 @@ export const updateNozzleReading =
              NEW TOTAL
           ================================= */
 
+          const saleAmounts =
+            calculateNetNozzleSale({
+              grossLitres,
+              testLitres: newTestLitres,
+              pricePerLitre,
+            });
+          const newLitres =
+            saleAmounts.litresSold;
           const newTotalAmount =
-            roundToTwo(
-              newLitres *
-                pricePerLitre
-            );
+            saleAmounts.totalAmount;
+
+          const paymentCollection =
+            await PaymentCollection.findOne({
+              pumpId,
+              date: existingReading.readingDate,
+              readingIds: existingReading._id,
+            }).session(session);
+
+          if (paymentCollection) {
+            const linkedNozzleIds =
+              paymentCollection.nozzleIds?.length
+                ? paymentCollection.nozzleIds
+                : [existingReading.nozzleId];
+            const linkedReadings =
+              await NozzleReading.find({
+                pumpId,
+                readingDate: existingReading.readingDate,
+                nozzleId: { $in: linkedNozzleIds },
+              })
+                .select("_id fuelType totalAmount")
+                .session(session);
+            const updatedFuelSales =
+              linkedReadings.reduce(
+                (totals, reading) => {
+                  const amount =
+                    String(reading._id) ===
+                    String(existingReading._id)
+                      ? newTotalAmount
+                      : Number(reading.totalAmount || 0);
+
+                  if (reading.fuelType === "petrol") {
+                    totals.petrolSales += amount;
+                  } else if (reading.fuelType === "diesel") {
+                    totals.dieselSales += amount;
+                  }
+
+                  return totals;
+                },
+                {
+                  petrolSales: 0,
+                  dieselSales: 0,
+                }
+              );
+            const newCollectionSales =
+              roundToTwo(
+                updatedFuelSales.petrolSales +
+                  updatedFuelSales.dieselSales
+              );
+            const directPayments =
+              roundToTwo(
+                Number(paymentCollection.cashAmount || 0) +
+                  Number(paymentCollection.upiAmount || 0) +
+                  Number(paymentCollection.cardAmount || 0)
+              );
+
+            if (directPayments > newCollectionSales) {
+              const error = new Error(
+                "The revised sales amount is below the recorded Cash, UPI, and Card collection. Update the payment record before changing this reading."
+              );
+              error.code =
+                "PAYMENT_COLLECTION_EXCEEDS_SALES";
+              throw error;
+            }
+
+            paymentCollection.totalSellingAmount =
+              newCollectionSales;
+            paymentCollection.totalSales =
+              newCollectionSales;
+            paymentCollection.petrolSales =
+              roundToTwo(updatedFuelSales.petrolSales);
+            paymentCollection.dieselSales =
+              roundToTwo(updatedFuelSales.dieselSales);
+            paymentCollection.totalPayment =
+              directPayments;
+            paymentCollection.ledgerAmount =
+              roundToTwo(
+                newCollectionSales - directPayments
+              );
+            paymentCollection.ledger =
+              paymentCollection.ledgerAmount;
+            paymentCollection.totalCollectedAmount =
+              directPayments;
+            paymentCollection.updatedBy =
+              getUserId(req);
+
+            await paymentCollection.save({ session });
+          }
 
           /* =================================
              PAYMENT BREAKDOWN
           ================================= */
 
-          const oldPayments =
-            getExistingPaymentBreakdown(
-              existingReading
-            );
-
-          let updatedPayments =
-            [];
+          let updatedPayments = null;
+          let updatedPayment = null;
 
           if (
-            Array.isArray(
-              payments
-            )
+            Array.isArray(payments) ||
+            finalPayment !== null
           ) {
+            const oldPayments =
+              getExistingPaymentBreakdown(
+                existingReading
+              );
+
+            updatedPayments = [];
+
+            if (
+              Array.isArray(
+                payments
+              )
+            ) {
             const validation =
               validatePaymentBreakdown({
                 payments,
@@ -3288,11 +3715,8 @@ export const updateNozzleReading =
 
             updatedPayments =
               validation.payments;
-          } else if (
-            finalPayment !==
-            null
-          ) {
-            updatedPayments = [
+            } else {
+              updatedPayments = [
               {
                 method:
                   finalPayment,
@@ -3301,66 +3725,13 @@ export const updateNozzleReading =
                   newTotalAmount,
               },
             ];
-          } else if (
-            oldPayments.length >
-            1
-          ) {
-            /*
-             * Existing split payment.
-             *
-             * If amount changes, old
-             * payment values are no
-             * longer valid.
-             *
-             * Require frontend to send
-             * the updated breakdown.
-             */
-
-            if (
-              newTotalAmount !==
-              Number(
-                existingReading.totalAmount ||
-                  0
-              )
-            ) {
-              const error =
-                new Error(
-                  "Payment breakdown is required when changing the sale total of a split-payment reading."
-                );
-
-              error.code =
-                "PAYMENT_BREAKDOWN_REQUIRED";
-
-              throw error;
             }
 
-            updatedPayments =
-              oldPayments;
-          } else {
-            const oldMethod =
-              normalizePaymentMethod(
-                existingReading.paymentMethod
-              );
-
-            updatedPayments = [
-              {
-                method:
-                  isValidPaymentMethod(
-                    oldMethod
-                  )
-                    ? oldMethod
-                    : "cash",
-
-                amount:
-                  newTotalAmount,
-              },
-            ];
+            updatedPayment =
+              updatedPayments[0]?.method ||
+              finalPayment ||
+              "cash";
           }
-
-          const updatedPayment =
-            updatedPayments[0]
-              ?.method ||
-            "cash";
 
           /* =================================
              NOTE
@@ -3694,6 +4065,9 @@ export const updateNozzleReading =
                   closingReading:
                     newClosing,
 
+                  testLitres:
+                    saleAmounts.testLitres,
+
                   litresSold:
                     newLitres,
 
@@ -3709,17 +4083,19 @@ export const updateNozzleReading =
                   staffName:
                     updatedStaffName,
 
-                  paymentMethod:
-                    updatedPayment,
-
-                  payments:
-                    updatedPayments,
-
                   readingTime:
                     updatedReadingTime,
 
                   note:
                     updatedNote,
+                  ...(updatedPayments
+                    ? {
+                        paymentMethod:
+                          updatedPayment,
+                        payments:
+                          updatedPayments,
+                      }
+                    : {}),
                 },
               },
               {
@@ -3795,11 +4171,14 @@ export const updateNozzleReading =
                   totalAmount:
                     newTotalAmount,
 
-                  paymentMethod:
-                    updatedPayment,
-
-                  payments:
-                    updatedPayments,
+                  ...(updatedPayments
+                    ? {
+                        paymentMethod:
+                          updatedPayment,
+                        payments:
+                          updatedPayments,
+                      }
+                    : {}),
 
                   note:
                     updatedNote,
@@ -3850,6 +4229,13 @@ export const updateNozzleReading =
             newClosing,
 
             oldLitres,
+
+            grossLitres,
+
+            oldTestLitres,
+
+            newTestLitres:
+              saleAmounts.testLitres,
 
             newLitres,
 
@@ -3902,6 +4288,15 @@ export const updateNozzleReading =
           transactionResult
             .updatedReading
             .litresSold,
+
+        grossLitres:
+          transactionResult
+            .grossLitres,
+
+        testLitres:
+          transactionResult
+            .updatedReading
+            .testLitres,
 
         pricePerLitre:
           transactionResult
@@ -3958,6 +4353,14 @@ export const updateNozzleReading =
             transactionResult
               .oldLitres,
 
+          oldTestLitres:
+            transactionResult
+              .oldTestLitres,
+
+          newTestLitres:
+            transactionResult
+              .newTestLitres,
+
           newLitres:
             transactionResult
               .newLitres,
@@ -4005,6 +4408,18 @@ export const updateNozzleReading =
           success: false,
           message:
             "Nozzle reading not found",
+        });
+      }
+
+      if (
+        error?.code ===
+          "INVALID_TEST_LITRES" ||
+        error?.code ===
+          "TEST_EXCEEDS_GROSS_LITRES"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: error.message,
         });
       }
 
@@ -4088,6 +4503,16 @@ export const updateNozzleReading =
 
       if (
         error?.code ===
+        "NOZZLE_MACHINE_MISMATCH"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: error.message,
+        });
+      }
+
+      if (
+        error?.code ===
         "INVALID_FUEL_TYPE"
       ) {
         return res.status(400).json({
@@ -4127,6 +4552,16 @@ export const updateNozzleReading =
           success: false,
           message:
             "The historical fuel price for this reading is invalid. The reading cannot be safely recalculated.",
+        });
+      }
+
+      if (
+        error?.code ===
+        "PAYMENT_COLLECTION_EXCEEDS_SALES"
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: error.message,
         });
       }
 
@@ -4453,12 +4888,16 @@ export const getNozzleReadings =
       const {
         date,
         readingDate,
+        dateFrom,
+        dateTo,
         shift,
         shiftName,
         staffId,
         employeeId,
         nozzleId,
         paymentMethod,
+        fuelType,
+        search,
       } = req.query || {};
 
       const query = {
@@ -4476,6 +4915,48 @@ export const getNozzleReadings =
           ? date
           : readingDate;
 
+      const cleanDateFrom =
+        String(dateFrom || "").trim();
+      const cleanDateTo =
+        String(dateTo || "").trim();
+
+      if (cleanDateFrom && !isValidDateString(cleanDateFrom)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid start date. Use YYYY-MM-DD format.",
+        });
+      }
+
+      if (cleanDateTo && !isValidDateString(cleanDateTo)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid end date. Use YYYY-MM-DD format.",
+        });
+      }
+
+      if (
+        cleanDateFrom &&
+        cleanDateTo &&
+        cleanDateFrom > cleanDateTo
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Start date must be on or before end date.",
+        });
+      }
+
+      if (cleanDateFrom || cleanDateTo) {
+        query.readingDate = {};
+
+        if (cleanDateFrom) {
+          query.readingDate.$gte = cleanDateFrom;
+        }
+
+        if (cleanDateTo) {
+          query.readingDate.$lte = cleanDateTo;
+        }
+      }
+
       if (
         requestedDate !==
           undefined &&
@@ -4483,6 +4964,13 @@ export const getNozzleReadings =
           requestedDate
         ).trim() !== ""
       ) {
+        if (cleanDateFrom || cleanDateTo) {
+          return res.status(400).json({
+            success: false,
+            message: "Use either a single date or a date range, not both.",
+          });
+        }
+
         const cleanDate =
           String(
             requestedDate
@@ -4502,6 +4990,85 @@ export const getNozzleReadings =
 
         query.readingDate =
           cleanDate;
+      }
+
+      /* =====================================
+         FUEL TYPE
+      ===================================== */
+
+      if (
+        fuelType !== undefined &&
+        String(fuelType).trim() !== ""
+      ) {
+        const requestedFuelType = String(fuelType)
+          .trim()
+          .toLowerCase();
+        const cleanFuelType = ["ms", "petrol"].includes(
+          requestedFuelType
+        )
+          ? "petrol"
+          : ["hs", "diesel", "disel"].includes(
+                requestedFuelType
+              )
+            ? "diesel"
+            : normalizeFuelType(requestedFuelType);
+
+        if (!ALLOWED_FUEL_TYPES.has(cleanFuelType)) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid fuel type. Use MS/Petrol or HS/Diesel.",
+          });
+        }
+
+        query.fuelType = cleanFuelType;
+      }
+
+      /* =====================================
+         MACHINE / NOZZLE SEARCH
+      ===================================== */
+
+      const cleanSearch = String(search || "").trim();
+
+      if (cleanSearch.length > 100) {
+        return res.status(400).json({
+          success: false,
+          message: "Search text must be 100 characters or fewer.",
+        });
+      }
+
+      if (cleanSearch) {
+        const escapedSearch = cleanSearch.replace(
+          /[.*+?^${}()|[\]\\]/g,
+          "\\$&"
+        );
+        const searchExpression = new RegExp(escapedSearch, "i");
+        const matchingMachines = await Machine.find({
+          pumpId,
+          name: searchExpression,
+        })
+          .select("_id")
+          .lean();
+        const machineIds = matchingMachines.map(
+          (machine) => machine._id
+        );
+        const matchingNozzles = await Nozzle.find({
+          pumpId,
+          $or: [
+            { nozzleNumber: searchExpression },
+            { name: searchExpression },
+            ...(machineIds.length
+              ? [{ machineId: { $in: machineIds } }]
+              : []),
+          ],
+        })
+          .select("_id")
+          .lean();
+
+        filterConditions.push({
+          nozzleId: {
+            $in: matchingNozzles.map((nozzle) => nozzle._id),
+          },
+        });
       }
 
       /* =====================================
@@ -4694,10 +5261,14 @@ export const getNozzleReadings =
         NozzleReading.find(
           query
         )
-          .populate(
-            "nozzleId",
-            "nozzleNumber name fuelType status"
-          )
+          .populate({
+            path: "nozzleId",
+            select: "nozzleNumber name fuelType status machineId",
+            populate: {
+              path: "machineId",
+              select: "name",
+            },
+          })
           .populate(
             "staffId",
             "name email role active"
@@ -4798,6 +5369,11 @@ export const getNozzleReadings =
                 nozzle?.name ||
                 "",
 
+              machineName:
+                nozzle?.machineId?.name ||
+                reading.machineName ||
+                "",
+
               nozzleFuelType:
                 normalizeFuelType(
                   nozzle?.fuelType ||
@@ -4843,6 +5419,12 @@ export const getNozzleReadings =
               closingReading:
                 Number(
                   reading.closingReading ??
+                    0
+                ),
+
+              testLitres:
+                Number(
+                  reading.testLitres ??
                     0
                 ),
 
@@ -4994,6 +5576,18 @@ export const getNozzleReadings =
           paymentMethod:
             paymentMethod ||
             "",
+
+          dateFrom:
+            cleanDateFrom,
+
+          dateTo:
+            cleanDateTo,
+
+          fuelType:
+            fuelType || "",
+
+          search:
+            cleanSearch,
         },
       });
     } catch (error) {

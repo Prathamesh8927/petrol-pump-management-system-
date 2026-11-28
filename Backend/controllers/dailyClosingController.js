@@ -9,6 +9,9 @@ import Expense from "../models/Expense.js";
 import FuelStock from "../models/FuelStock.js";
 import LedgerEntry from "../models/LedgerEntry.js";
 import LedgerCustomer from "../models/LedgerCustomer.js";
+import {
+  getDailyMachineSummary,
+} from "../services/dailySalesService.js";
 
 import createAuditLog from "../utils/createAuditLog.js";
 
@@ -508,6 +511,7 @@ export const closeDay = async (
           expenses,
           stocks,
           pendingCustomers,
+          machineSummary,
         ] = await Promise.all([
           /* ---------------------------------------
              NOZZLE SALES
@@ -587,6 +591,12 @@ export const closeDay = async (
             )
             .session(session)
             .lean(),
+
+          getDailyMachineSummary(
+            pumpId,
+            businessDate,
+            session
+          ),
         ]);
 
         /* =========================================
@@ -643,24 +653,16 @@ export const closeDay = async (
         ========================================= */
 
         const totalSales =
-          roundNumber(
-            salesSummary.totalSales
-          );
+          machineSummary.summary.totalSales;
 
         const cashSales =
-          roundNumber(
-            salesSummary.cash
-          );
+          machineSummary.summary.cash;
 
         const upiSales =
-          roundNumber(
-            salesSummary.upi
-          );
+          machineSummary.summary.upi;
 
         const cardSales =
-          roundNumber(
-            salesSummary.card
-          );
+          machineSummary.summary.card;
 
         const creditSales =
           roundNumber(
@@ -768,20 +770,20 @@ export const closeDay = async (
           upiSales,
           cardSales,
           creditSales,
+          totalPayment:
+            machineSummary.summary.totalPayment,
+          ledger:
+            machineSummary.summary.ledger,
 
           totalExpenses,
 
           netCollection,
 
           petrolSold:
-            roundNumber(
-              salesSummary.petrolSold
-            ),
+            machineSummary.summary.petrolLitres,
 
           dieselSold:
-            roundNumber(
-              salesSummary.dieselSold
-            ),
+            machineSummary.summary.dieselLitres,
 
           petrolClosingStock,
 

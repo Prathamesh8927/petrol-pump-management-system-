@@ -5,6 +5,10 @@ import {
 } from "react";
 
 import {
+  useSearchParams,
+} from "react-router-dom";
+
+import {
   RefreshCw,
   Fuel,
   IndianRupee,
@@ -51,6 +55,8 @@ const EMPTY_SUMMARY = {
   upi: 0,
   card: 0,
   credit: 0,
+  totalPayment: 0,
+  ledger: 0,
 };
 
 const isValidDate = (
@@ -90,11 +96,16 @@ const isValidDate = (
 };
 
 const DailySales = () => {
+  const [searchParams] = useSearchParams();
+  const requestedDate = searchParams.get("date") || "";
+
   const [
     date,
     setDate,
   ] = useState(
-    getToday()
+    isValidDate(requestedDate)
+      ? requestedDate
+      : getToday()
   );
 
   const [
@@ -108,6 +119,11 @@ const DailySales = () => {
   ] = useState(
     EMPTY_SUMMARY
   );
+
+  const [
+    machineSummaries,
+    setMachineSummaries,
+  ] = useState([]);
 
   const [
     loading,
@@ -187,30 +203,6 @@ const DailySales = () => {
     );
   };
 
-  const paymentLabel = (
-    value
-  ) => {
-    const payment =
-      String(
-        value || ""
-      ).toLowerCase();
-
-    switch (payment) {
-      case "upi":
-        return "UPI";
-
-      case "card":
-        return "Card";
-
-      case "credit":
-        return "Credit";
-
-      case "cash":
-      default:
-        return "Cash";
-    }
-  };
-
   const loadSales =
     useCallback(
       async () => {
@@ -247,6 +239,13 @@ const DailySales = () => {
 
           setSales(
             saleList
+          );
+          setMachineSummaries(
+            Array.isArray(
+              response?.machineSummaries
+            )
+              ? response.machineSummaries
+              : []
           );
 
           setSummary({
@@ -309,6 +308,18 @@ const DailySales = () => {
                 data.credit ??
                   0
               ),
+
+            totalPayment:
+              Number(
+                data.totalPayment ??
+                  0
+              ),
+
+            ledger:
+              Number(
+                data.ledger ??
+                  0
+              ),
           });
         } catch (error) {
           console.error(
@@ -317,6 +328,7 @@ const DailySales = () => {
           );
 
           setSales([]);
+          setMachineSummaries([]);
 
           setSummary(
             EMPTY_SUMMARY
@@ -432,7 +444,7 @@ const DailySales = () => {
           />
 
           <h4>
-            Total Sale
+            Total Fuel Sales
           </h4>
 
           <h2>
@@ -608,19 +620,118 @@ const DailySales = () => {
               />
 
               <h4>
-                Credit
+                Total Payment Collected
               </h4>
 
               <h2>
                 ₹{" "}
                 {money(
-                  summary.credit
+                  summary.totalPayment
+                )}
+              </h2>
+
+            </div>
+
+            <div className="stat-card">
+
+              <WalletCards
+                size={23}
+              />
+
+              <h4>
+                Total Ledger
+              </h4>
+
+              <h2>
+                ₹{" "}
+                {money(
+                  summary.ledger
                 )}
               </h2>
 
             </div>
 
           </div>
+
+        </div>
+
+      </div>
+
+      <div
+        className="content-panel"
+        style={{
+          marginTop:
+            "20px",
+        }}
+      >
+
+        <div className="content-panel-header">
+
+          <div>
+            <h2>
+              Machine-wise Sales and Payments
+            </h2>
+
+            <p>
+              Fuel sales come from saved nozzle readings; collection values come from Payment Management.
+            </p>
+          </div>
+
+        </div>
+
+        <div className="table-container">
+
+          <table>
+
+            <thead>
+
+              <tr>
+                <th>Machine</th>
+                <th>Petrol Sales</th>
+                <th>Diesel Sales</th>
+                <th>Total Sales</th>
+                <th>Cash</th>
+                <th>UPI</th>
+                <th>Card</th>
+                <th>Total Payment</th>
+                <th>Ledger</th>
+              </tr>
+
+            </thead>
+
+            <tbody>
+
+              {loading ? (
+                <tr>
+                  <td colSpan="9" className="empty-table">
+                    Loading machine sales...
+                  </td>
+                </tr>
+              ) : machineSummaries.length === 0 ? (
+                <tr>
+                  <td colSpan="9" className="empty-table">
+                    No machines found for {formatDate(date)}.
+                  </td>
+                </tr>
+              ) : (
+                machineSummaries.map((machine) => (
+                  <tr key={machine.machineId}>
+                    <td><strong>{machine.machineName}</strong></td>
+                    <td>₹ {money(machine.petrolSales)}</td>
+                    <td>₹ {money(machine.dieselSales)}</td>
+                    <td><strong>₹ {money(machine.totalSales)}</strong></td>
+                    <td>₹ {money(machine.cash)}</td>
+                    <td>₹ {money(machine.upi)}</td>
+                    <td>₹ {money(machine.card)}</td>
+                    <td><strong>₹ {money(machine.totalPayment)}</strong></td>
+                    <td>₹ {money(machine.ledger)}</td>
+                  </tr>
+                ))
+              )}
+
+            </tbody>
+
+          </table>
 
         </div>
 
@@ -687,10 +798,6 @@ const DailySales = () => {
                 </th>
 
                 <th>
-                  Payment
-                </th>
-
-                <th>
                   Source
                 </th>
 
@@ -705,7 +812,7 @@ const DailySales = () => {
                 <tr>
 
                   <td
-                    colSpan="9"
+                    colSpan="8"
                     className="empty-table"
                   >
                     Loading sales...
@@ -719,7 +826,7 @@ const DailySales = () => {
                 <tr>
 
                   <td
-                    colSpan="9"
+                    colSpan="8"
                     className="empty-table"
                   >
                     No sales found for{" "}
@@ -802,12 +909,6 @@ const DailySales = () => {
                               sale.totalAmount
                             )}
                           </strong>
-                        </td>
-
-                        <td>
-                          {paymentLabel(
-                            sale.paymentMethod
-                          )}
                         </td>
 
                         <td

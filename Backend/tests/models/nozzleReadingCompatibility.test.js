@@ -45,6 +45,52 @@ test("legacy nozzle readings with only a User staffId remain valid", async () =>
   assert.equal(reading.employeeId, null);
 });
 
+test("nozzle readings store test litres and default legacy records to zero", async () => {
+  const legacyReading = new NozzleReading(makeReadingData());
+  const readingWithTest = new NozzleReading({
+    ...makeReadingData(),
+    testLitres: 5,
+    litresSold: 5,
+    totalAmount: 500,
+  });
+
+  await legacyReading.validate();
+  await readingWithTest.validate();
+
+  assert.equal(legacyReading.testLitres, 0);
+  assert.equal(readingWithTest.testLitres, 5);
+});
+
+test("nozzle readings preserve fuel type and ledger payment breakdowns", async () => {
+  const reading = new NozzleReading({
+    ...makeReadingData(),
+    fuelType: "diesel",
+    totalAmount: 1000,
+    paymentMethod: "cash",
+    payments: [
+      { method: "cash", amount: 400 },
+      { method: "upi", amount: 200 },
+      { method: "card", amount: 100 },
+      { method: "credit", amount: 300 },
+    ],
+  });
+
+  await reading.validate();
+  assert.equal(reading.fuelType, "diesel");
+  assert.deepEqual(
+    reading.payments.map(({ method, amount }) => ({
+      method,
+      amount,
+    })),
+    [
+      { method: "cash", amount: 400 },
+      { method: "upi", amount: 200 },
+      { method: "card", amount: 100 },
+      { method: "credit", amount: 300 },
+    ]
+  );
+});
+
 test("nozzle reading update route is registered for the frontend PUT request", () => {
   const updateRoute = nozzleRoutes.stack.find(
     (layer) =>

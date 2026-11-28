@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -14,6 +16,8 @@ import {
 } from "jspdf";
 
 import autoTable from "jspdf-autotable";
+
+import ReportCharts from "../../components/ReportCharts";
 
 import {
   getWeeklyReport,
@@ -93,6 +97,8 @@ const WeeklyReport = () => {
     loading,
     setLoading,
   ] = useState(true);
+
+  const reportRequestId = useRef(0);
 
   const [
     pumpSettings,
@@ -797,50 +803,40 @@ const WeeklyReport = () => {
      LOAD WEEKLY REPORT
   ========================================================= */
 
-  const loadReport =
+  const loadReport = useCallback(
     async () => {
+      const requestId = ++reportRequestId.current;
 
       try {
+        setLoading(true);
 
-        setLoading(
-          true
-        );
+        const data = await getWeeklyReport({
+          from,
+          to,
+        });
 
-        const data =
-          await getWeeklyReport({
-            from,
-            to,
-          });
+        if (requestId === reportRequestId.current) {
+          setReport(data?.report || null);
+        }
+      } catch (error) {
+        if (requestId !== reportRequestId.current) {
+          return;
+        }
 
-        setReport(
-          data?.report ||
-          null
-        );
-
-      } catch (
-        error
-      ) {
-
-        console.error(
-          "LOAD WEEKLY REPORT ERROR:",
-          error
-        );
-
+        console.error("LOAD WEEKLY REPORT ERROR:", error);
+        setReport(null);
         toast.error(
-          error?.response
-            ?.data
-            ?.message ||
+          error?.response?.data?.message ||
             "Unable to load weekly report"
         );
-
       } finally {
-
-        setLoading(
-          false
-        );
-
+        if (requestId === reportRequestId.current) {
+          setLoading(false);
+        }
       }
-    };
+    },
+    [from, to]
+  );
 
 
   /* =========================================================
@@ -849,14 +845,21 @@ const WeeklyReport = () => {
 
   useEffect(
     () => {
-
-      loadReport();
-
       loadPumpSettings();
-
     },
     []
   );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      loadReport();
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      reportRequestId.current += 1;
+    };
+  }, [loadReport]);
 
 
   /* =========================================================
@@ -1678,7 +1681,6 @@ const WeeklyReport = () => {
         const summary =
           report?.summary ||
           {};
-
 
         const totalSales =
           Number(
@@ -2754,6 +2756,14 @@ const WeeklyReport = () => {
     report?.summary ||
     {};
 
+  const chartSummary =
+    report?.chartSummary ||
+    {};
+
+  const dailyTrends =
+    report?.dailyTrends ||
+    [];
+
 
   /* =========================================================
      RENDER
@@ -2969,6 +2979,11 @@ const WeeklyReport = () => {
 
           </div>
 
+          <ReportCharts
+            summary={chartSummary}
+            dailyTrends={dailyTrends}
+            includeDailyTrends
+          />
 
           {/* =================================================
               REPORT DETAILS

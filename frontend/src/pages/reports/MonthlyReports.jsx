@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -14,6 +16,8 @@ import {
 } from "jspdf";
 
 import autoTable from "jspdf-autotable";
+
+import ReportCharts from "../../components/ReportCharts";
 
 import {
   getMonthlyReport,
@@ -68,6 +72,8 @@ const MonthlyReport = () => {
     loading,
     setLoading,
   ] = useState(true);
+
+  const reportRequestId = useRef(0);
 
   const [
     pumpSettings,
@@ -643,50 +649,37 @@ const MonthlyReport = () => {
      LOAD REPORT
   ========================================================= */
 
-  const loadReport =
+  const loadReport = useCallback(
     async () => {
+      const requestId = ++reportRequestId.current;
 
       try {
+        setLoading(true);
 
-        setLoading(
-          true
-        );
+        const data = await getMonthlyReport(month, year);
 
-        const data =
-          await getMonthlyReport(
-            month,
-            year
-          );
+        if (requestId === reportRequestId.current) {
+          setReport(data?.report || null);
+        }
+      } catch (error) {
+        if (requestId !== reportRequestId.current) {
+          return;
+        }
 
-        setReport(
-          data?.report ||
-          null
-        );
-
-      } catch (
-        error
-      ) {
-
-        console.error(
-          "LOAD MONTHLY REPORT ERROR:",
-          error
-        );
-
+        console.error("LOAD MONTHLY REPORT ERROR:", error);
+        setReport(null);
         toast.error(
-          error?.response
-            ?.data
-            ?.message ||
+          error?.response?.data?.message ||
             "Unable to load monthly report"
         );
-
       } finally {
-
-        setLoading(
-          false
-        );
-
+        if (requestId === reportRequestId.current) {
+          setLoading(false);
+        }
       }
-    };
+    },
+    [month, year]
+  );
 
 
   /* =========================================================
@@ -695,14 +688,21 @@ const MonthlyReport = () => {
 
   useEffect(
     () => {
-
-      loadReport();
-
       loadPumpSettings();
-
     },
     []
   );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      loadReport();
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      reportRequestId.current += 1;
+    };
+  }, [loadReport]);
 
 
   /* =========================================================
@@ -1301,7 +1301,6 @@ const MonthlyReport = () => {
         const summary =
           report?.summary ||
           {};
-
 
         /* =================================================
            FINANCIAL SUMMARY
@@ -2271,6 +2270,14 @@ const MonthlyReport = () => {
     report?.summary ||
     {};
 
+  const chartSummary =
+    report?.chartSummary ||
+    {};
+
+  const dailyTrends =
+    report?.dailyTrends ||
+    [];
+
 
   return (
 
@@ -2471,6 +2478,11 @@ const MonthlyReport = () => {
 
           </div>
 
+          <ReportCharts
+            summary={chartSummary}
+            dailyTrends={dailyTrends}
+            includeDailyTrends
+          />
 
           {/* =================================================
               REPORT DETAILS

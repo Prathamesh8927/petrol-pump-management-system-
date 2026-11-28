@@ -17,6 +17,7 @@ import fuelRoutes from "./routes/fuelRoutes.js";
 import salesRoutes from "./routes/salesRoutes.js";
 import superAdminRoutes from "./routes/superAdminRoutes.js";
 import nozzleRoutes from "./routes/nozzleRoutes.js";
+import machineRoutes from "./routes/machineRoutes.js";
 import expenseRoutes from "./routes/expenseRoutes.js";
 import ledgerRoutes from "./routes/ledgerRoutes.js";
 import reportRoutes from "./routes/reportRoutes.js";
@@ -27,6 +28,7 @@ import auditRoutes from "./routes/auditRoutes.js";
 import passwordResetRoutes from "./routes/passwordResetRoutes.js";
 import recoveryRoutes from "./routes/recoveryRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
+import paymentCollectionRoutes from "./routes/paymentCollectionRoutes.js";
 
 /*
 |--------------------------------------------------------------------------
@@ -631,6 +633,12 @@ app.use(
   nozzleRoutes
 );
 
+app.use(
+  "/api/machines",
+  ...adminOnly,
+  machineRoutes
+);
+
 /*
  * Backward-compatible endpoint.
  *
@@ -769,6 +777,12 @@ app.use(
 app.use(
   "/api/payments",
   paymentRoutes
+);
+
+app.use(
+  "/api/payment-management",
+  ...adminOnly,
+  paymentCollectionRoutes
 );
 
 /*

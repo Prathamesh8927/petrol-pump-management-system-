@@ -57,6 +57,18 @@ const dailyClosingSchema = new mongoose.Schema(
       min: 0,
     },
 
+    totalPayment: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    ledger: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
     creditSales: {
       type: Number,
       default: 0,

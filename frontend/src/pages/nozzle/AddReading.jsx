@@ -1,7 +1,6 @@
 import {
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 
@@ -22,10 +21,8 @@ import {
 } from "../../services/nozzleService";
 
 import {
-  createPayment,
-  getPaymentStatus,
-  cancelPayment,
-} from "../../services/paymentService";
+  getMachines,
+} from "../../services/machineService";
 
 import {
   getFuelPrice,
@@ -54,19 +51,7 @@ const SHIFT_OPTIONS = [
   },
 ];
 
-const PAYMENT_METHODS = new Set([
-  "cash",
-  "upi",
-  "card",
-  "credit",
-]);
-
-const PAYMENT_METHOD_LABELS = {
-  cash: "Cash",
-  upi: "UPI",
-  card: "Card",
-  credit: "Credit",
-};
+const DEFAULT_TEST_LITRES = "5";
 
 /* =====================================================
    TODAY
@@ -157,108 +142,6 @@ const isValidTime = (
       value
     )
   );
-};
-
-/* =====================================================
-   ROUND MONEY
-===================================================== */
-
-const roundMoney = (
-  value
-) => {
-  const number = Number(
-    value
-  );
-
-  if (
-    !Number.isFinite(number)
-  ) {
-    return 0;
-  }
-
-  return Number(
-    number.toFixed(2)
-  );
-};
-
-/* =====================================================
-   NORMALIZE PAYMENT METHOD
-===================================================== */
-
-const normalizePaymentMethod = (
-  value
-) => {
-  return String(
-    value || ""
-  )
-    .trim()
-    .toLowerCase();
-};
-
-/* =====================================================
-   NORMALIZE PAYMENT ARRAY
-===================================================== */
-
-const normalizePayments = (
-  payments,
-  fallbackMethod = "cash",
-  fallbackAmount = 0
-) => {
-  if (
-    Array.isArray(payments) &&
-    payments.length > 0
-  ) {
-    const normalized =
-      payments
-        .map((payment) => ({
-          method:
-            normalizePaymentMethod(
-              payment?.method
-            ),
-          amount: roundMoney(
-            payment?.amount
-          ),
-        }))
-        .filter(
-          (payment) =>
-            PAYMENT_METHODS.has(
-              payment.method
-            ) &&
-            payment.amount > 0
-        );
-
-    if (
-      normalized.length > 0
-    ) {
-      return normalized;
-    }
-  }
-
-  const method =
-    normalizePaymentMethod(
-      fallbackMethod
-    );
-
-  const amount =
-    roundMoney(
-      fallbackAmount
-    );
-
-  if (
-    PAYMENT_METHODS.has(
-      method
-    ) &&
-    amount > 0
-  ) {
-    return [
-      {
-        method,
-        amount,
-      },
-    ];
-  }
-
-  return [];
 };
 
 /* =====================================================
@@ -358,6 +241,41 @@ const normalizeNozzles = (
         "object" &&
       item._id
   );
+};
+
+const getMachineIdentity = (nozzle) => {
+  const configuredMachineId =
+    nozzle?.machineId &&
+    typeof nozzle.machineId === "object"
+      ? nozzle.machineId._id
+      : nozzle?.machineId;
+
+  if (configuredMachineId) {
+    const machineName =
+      nozzle?.machineName ||
+      nozzle?.machineId?.name ||
+      nozzle?.name ||
+      "";
+
+    return {
+      machineId: String(configuredMachineId),
+      machineName,
+    };
+  }
+
+  const machineName = String(nozzle?.name || "").trim();
+
+  if (machineName) {
+    return {
+      machineId: `name:${machineName.toLowerCase()}`,
+      machineName,
+    };
+  }
+
+  return {
+    machineId: `nozzle:${nozzle?._id}`,
+    machineName: `Nozzle ${nozzle?.nozzleNumber || ""}`,
+  };
 };
 
 /* =====================================================
@@ -581,27 +499,6 @@ const getReadingTime = (
 };
 
 /* =====================================================
-   GET READING PAYMENTS
-===================================================== */
-
-const getReadingPayments = (
-  reading
-) => {
-  const totalAmount =
-    Number(
-      reading?.totalAmount ||
-        0
-    );
-
-  return normalizePayments(
-    reading?.payments,
-    reading?.paymentMethod ||
-      "cash",
-    totalAmount
-  );
-};
-
-/* =====================================================
    ADD READING
 ===================================================== */
 
@@ -637,8 +534,18 @@ const AddReading = () => {
   ] = useState([]);
 
   const [
+    machines,
+    setMachines,
+  ] = useState([]);
+
+  const [
     nozzleId,
     setNozzleId,
+  ] = useState("");
+
+  const [
+    machineId,
+    setMachineId,
   ] = useState("");
 
   const [
@@ -684,9 +591,9 @@ const AddReading = () => {
   ] = useState("");
 
   const [
-    paymentMethod,
-    setPaymentMethod,
-  ] = useState("cash");
+    testLitres,
+    setTestLitres,
+  ] = useState(DEFAULT_TEST_LITRES);
 
   const [
     note,
@@ -706,25 +613,6 @@ const AddReading = () => {
   ] = useState(
     getCurrentTime()
   );
-
-  /* ===================================================
-     SPLIT PAYMENT
-  =================================================== */
-
-  const [
-    splitPaymentEnabled,
-    setSplitPaymentEnabled,
-  ] = useState(false);
-
-  const [
-    payments,
-    setPayments,
-  ] = useState([
-    {
-      method: "cash",
-      amount: "",
-    },
-  ]);
 
   /* ===================================================
      EDIT READING
@@ -752,61 +640,9 @@ const AddReading = () => {
   ] = useState(false);
 
   const [
-    payment,
-    setPayment,
-  ] = useState(() => {
-    try {
-      const saved =
-        sessionStorage.getItem(
-          "activePayment"
-        );
-
-      return saved
-        ? JSON.parse(saved)
-        : null;
-    } catch {
-      return null;
-    }
-  });
-
-  const [
-    paymentLoading,
-    setPaymentLoading,
-  ] = useState(false);
-
-  const paymentPollRequest =
-    useRef(0);
-
-  const [
     fuelPrices,
     setFuelPrices,
   ] = useState(null);
-
-  /* ===================================================
-     PAYMENT STORAGE
-  =================================================== */
-
-  useEffect(() => {
-    try {
-      if (payment?.id) {
-        sessionStorage.setItem(
-          "activePayment",
-          JSON.stringify(
-            payment
-          )
-        );
-      } else {
-        sessionStorage.removeItem(
-          "activePayment"
-        );
-      }
-    } catch (error) {
-      console.error(
-        "PAYMENT RECOVERY STORAGE ERROR:",
-        error
-      );
-    }
-  }, [payment]);
 
   /* ===================================================
      LOAD FUEL PRICES
@@ -860,12 +696,22 @@ const AddReading = () => {
             true
           );
 
-          const data =
-            await getNozzles();
+          const [data, machineResponse] =
+            await Promise.all([
+              getNozzles(),
+              getMachines(),
+            ]);
 
           if (!mounted) {
             return;
           }
+
+          const machineList =
+            Array.isArray(machineResponse?.machines)
+              ? machineResponse.machines
+              : [];
+
+          setMachines(machineList);
 
           const list =
             normalizeNozzles(
@@ -924,6 +770,7 @@ const AddReading = () => {
           );
 
           setNozzles([]);
+          setMachines([]);
         } finally {
           if (mounted) {
             setNozzleLoading(
@@ -1006,11 +853,7 @@ const AddReading = () => {
             activeStaff
           );
 
-          if (
-            activeStaff.length ===
-              1 &&
-            !staffId
-          ) {
+          if (activeStaff.length === 1) {
             const onlyStaff =
               activeStaff[0];
 
@@ -1089,10 +932,6 @@ const AddReading = () => {
 
   useEffect(() => {
     if (!isEditMode) {
-      setEditLoading(
-        false
-      );
-
       return undefined;
     }
 
@@ -1173,11 +1012,8 @@ const AddReading = () => {
             foundReading?.closing ??
             "";
 
-          const existingPayment =
-            normalizePaymentMethod(
-              foundReading?.paymentMethod ||
-                "cash"
-            );
+          const existingTestLitres =
+            foundReading?.testLitres ?? 0;
 
           const existingNote =
             foundReading?.note ||
@@ -1190,11 +1026,6 @@ const AddReading = () => {
 
           const existingTime =
             getReadingTime(
-              foundReading
-            );
-
-          const existingPayments =
-            getReadingPayments(
               foundReading
             );
 
@@ -1241,77 +1072,9 @@ const AddReading = () => {
               : ""
           );
 
-          if (
-            PAYMENT_METHODS.has(
-              existingPayment
-            )
-          ) {
-            setPaymentMethod(
-              existingPayment
-            );
-          } else {
-            setPaymentMethod(
-              "cash"
-            );
-          }
-
-          if (
-            existingPayments.length >
-              1
-          ) {
-            setSplitPaymentEnabled(
-              true
-            );
-
-            setPayments(
-              existingPayments.map(
-                (paymentItem) => ({
-                  method:
-                    paymentItem.method,
-                  amount:
-                    String(
-                      paymentItem.amount
-                    ),
-                })
-              )
-            );
-          } else if (
-            existingPayments.length ===
-            1
-          ) {
-            setSplitPaymentEnabled(
-              false
-            );
-
-            setPayments([
-              {
-                method:
-                  existingPayments[0]
-                    .method,
-                amount:
-                  String(
-                    existingPayments[0]
-                      .amount
-                  ),
-              },
-            ]);
-          } else {
-            setSplitPaymentEnabled(
-              false
-            );
-
-            setPayments([
-              {
-                method:
-                  PAYMENT_METHODS.has(
-                    existingPayment
-                  )
-                    ? existingPayment
-                    : "cash",
-                amount: "",
-              },
-            ]);
-          }
+          setTestLitres(
+            String(existingTestLitres)
+          );
 
           setNote(
             String(
@@ -1408,6 +1171,35 @@ const AddReading = () => {
       ]
     );
 
+  const fuelType = String(
+    selectedNozzle?.fuelType || ""
+  ).toLowerCase();
+  const activeMachineId =
+    machineId ||
+    (selectedNozzle
+      ? getMachineIdentity(selectedNozzle).machineId
+      : "");
+
+  const machineOptions = useMemo(() => {
+    return machines.map((machine) => ({
+      machineId: String(machine._id),
+      machineName: machine.name,
+      machineNumber: machine.machineNumber || "",
+    })).sort(
+      (left, right) =>
+        left.machineName.localeCompare(right.machineName)
+    );
+  }, [machines]);
+
+  const machineNozzles = useMemo(
+    () =>
+      nozzles.filter(
+        (nozzle) =>
+          String(nozzle.machineId || "") === activeMachineId
+      ),
+    [nozzles, activeMachineId]
+  );
+
   /* ===================================================
      SELECTED STAFF
   =================================================== */
@@ -1466,17 +1258,29 @@ const AddReading = () => {
      LITRES SOLD
   =================================================== */
 
-  const litresSold =
+  const grossLitres =
     selectedNozzle &&
     validClosing &&
-    closing >
-      opening
-      ? Number(
-          (
-            closing -
-            opening
-          ).toFixed(2)
-        )
+    closing > opening
+      ? Number((closing - opening).toFixed(2))
+      : 0;
+
+  const testLitresValue =
+    Number(testLitres);
+  const validTestLitres =
+    testLitres !== "" &&
+    Number.isFinite(testLitresValue) &&
+    testLitresValue >= 0;
+  const testExceedsGross =
+    grossLitres > 0 &&
+    validTestLitres &&
+    testLitresValue > grossLitres;
+
+  const litresSold =
+    grossLitres > 0 &&
+    validTestLitres &&
+    !testExceedsGross
+      ? Number((grossLitres - testLitresValue).toFixed(2))
       : 0;
 
   /* ===================================================
@@ -1520,70 +1324,6 @@ const AddReading = () => {
       : 0;
 
   /* ===================================================
-     PAYMENT TOTAL
-  =================================================== */
-
-  const paymentTotal =
-    useMemo(() => {
-      if (
-        !splitPaymentEnabled
-      ) {
-        return 0;
-      }
-
-      return roundMoney(
-        payments.reduce(
-          (
-            total,
-            paymentItem
-          ) =>
-            total +
-            Number(
-              paymentItem?.amount ||
-                0
-            ),
-          0
-        )
-      );
-    }, [
-      payments,
-      splitPaymentEnabled,
-    ]);
-
-  /* ===================================================
-     PAYMENT REMAINING
-  =================================================== */
-
-  const paymentRemaining =
-    useMemo(() => {
-      if (
-        !splitPaymentEnabled
-      ) {
-        return 0;
-      }
-
-      return roundMoney(
-        previewAmount -
-          paymentTotal
-      );
-    }, [
-      previewAmount,
-      paymentTotal,
-      splitPaymentEnabled,
-    ]);
-
-  /* ===================================================
-     PAYMENT TOTAL VALID
-  =================================================== */
-
-  const paymentTotalMatches =
-    splitPaymentEnabled &&
-    previewAmount > 0 &&
-    Math.abs(
-      paymentRemaining
-    ) < 0.01;
-
-  /* ===================================================
      NOZZLE CHANGE
   =================================================== */
 
@@ -1597,25 +1337,34 @@ const AddReading = () => {
         event.target.value
       );
 
+      const selected =
+        nozzles.find(
+          (item) =>
+            String(item?._id) ===
+            String(event.target.value)
+        );
+
+      if (selected) {
+        setMachineId(
+          getMachineIdentity(selected).machineId
+        );
+      }
+
       setClosingReading(
         ""
       );
 
-      if (
-        !splitPaymentEnabled
-      ) {
-        setPayments([
-          {
-            method:
-              paymentMethod ===
-                "qr"
-                ? "cash"
-                : paymentMethod,
-            amount: "",
-          },
-        ]);
-      }
     };
+
+  const handleMachineChange = (event) => {
+    if (isEditMode) {
+      return;
+    }
+
+    setMachineId(event.target.value);
+    setNozzleId("");
+    setClosingReading("");
+  };
 
   /* ===================================================
      SHIFT CHANGE
@@ -1642,397 +1391,6 @@ const AddReading = () => {
         event.target.value
       );
     };
-
-  /* ===================================================
-     PAYMENT METHOD CHANGE
-  =================================================== */
-
-  const handlePaymentMethodChange =
-    (event) => {
-      const nextMethod =
-        normalizePaymentMethod(
-          event.target.value
-        );
-
-      setPaymentMethod(
-        nextMethod
-      );
-
-      if (
-        !splitPaymentEnabled &&
-        nextMethod !== "qr"
-      ) {
-        setPayments([
-          {
-            method:
-              nextMethod,
-            amount:
-              previewAmount > 0
-                ? String(
-                    previewAmount
-                  )
-                : "",
-          },
-        ]);
-      }
-    };
-
-  /* ===================================================
-     ENABLE SPLIT PAYMENT
-  =================================================== */
-
-  const handleSplitPaymentToggle =
-    (event) => {
-      const enabled =
-        event.target.checked;
-
-      if (
-        paymentMethod ===
-        "qr"
-      ) {
-        return;
-      }
-
-      setSplitPaymentEnabled(
-        enabled
-      );
-
-      if (enabled) {
-        const currentMethod =
-          PAYMENT_METHODS.has(
-            paymentMethod
-          )
-            ? paymentMethod
-            : "cash";
-
-        setPayments([
-          {
-            method:
-              currentMethod,
-            amount:
-              previewAmount > 0
-                ? String(
-                    previewAmount
-                  )
-                : "",
-          },
-        ]);
-      } else {
-        const firstPayment =
-          payments[0];
-
-        const nextMethod =
-          PAYMENT_METHODS.has(
-            firstPayment?.method
-          )
-            ? firstPayment.method
-            : "cash";
-
-        setPaymentMethod(
-          nextMethod
-        );
-
-        setPayments([
-          {
-            method:
-              nextMethod,
-            amount:
-              previewAmount > 0
-                ? String(
-                    previewAmount
-                  )
-                : "",
-          },
-        ]);
-      }
-    };
-
-  /* ===================================================
-     ADD PAYMENT ROW
-  =================================================== */
-
-  const addPaymentRow =
-    () => {
-      if (
-        payments.length >= 4
-      ) {
-        toast.error(
-          "Maximum 4 payment methods are allowed."
-        );
-
-        return;
-      }
-
-      const usedMethods =
-        new Set(
-          payments.map(
-            (paymentItem) =>
-              paymentItem.method
-          )
-        );
-
-      const availableMethod =
-        Array.from(
-          PAYMENT_METHODS
-        ).find(
-          (method) =>
-            !usedMethods.has(
-              method
-            )
-        );
-
-      if (
-        !availableMethod
-      ) {
-        toast.error(
-          "All payment methods are already added."
-        );
-
-        return;
-      }
-
-      setPayments(
-        (current) => [
-          ...current,
-          {
-            method:
-              availableMethod,
-            amount: "",
-          },
-        ]
-      );
-    };
-
-  /* ===================================================
-     REMOVE PAYMENT ROW
-  =================================================== */
-
-  const removePaymentRow =
-    (index) => {
-      if (
-        payments.length <= 1
-      ) {
-        toast.error(
-          "At least one payment method is required."
-        );
-
-        return;
-      }
-
-      setPayments(
-        (current) =>
-          current.filter(
-            (
-              _,
-              paymentIndex
-            ) =>
-              paymentIndex !==
-              index
-          )
-      );
-    };
-
-  /* ===================================================
-     CHANGE PAYMENT ROW METHOD
-  =================================================== */
-
-  const changePaymentRowMethod =
-    (
-      index,
-      value
-    ) => {
-      const method =
-        normalizePaymentMethod(
-          value
-        );
-
-      if (
-        !PAYMENT_METHODS.has(
-          method
-        )
-      ) {
-        return;
-      }
-
-      const duplicate =
-        payments.some(
-          (
-            paymentItem,
-            paymentIndex
-          ) =>
-            paymentIndex !==
-              index &&
-            paymentItem.method ===
-              method
-        );
-
-      if (duplicate) {
-        toast.error(
-          "This payment method is already selected."
-        );
-
-        return;
-      }
-
-      setPayments(
-        (current) =>
-          current.map(
-            (
-              paymentItem,
-              paymentIndex
-            ) =>
-              paymentIndex ===
-              index
-                ? {
-                    ...paymentItem,
-                    method,
-                  }
-                : paymentItem
-          )
-      );
-    };
-
-  /* ===================================================
-     CHANGE PAYMENT ROW AMOUNT
-  =================================================== */
-
-  const changePaymentRowAmount =
-    (
-      index,
-      value
-    ) => {
-      if (
-        value !== "" &&
-        (!/^\d*\.?\d*$/.test(
-          value
-        ) ||
-          Number(value) <
-            0)
-      ) {
-        return;
-      }
-
-      setPayments(
-        (current) =>
-          current.map(
-            (
-              paymentItem,
-              paymentIndex
-            ) =>
-              paymentIndex ===
-              index
-                ? {
-                    ...paymentItem,
-                    amount:
-                      value,
-                  }
-                : paymentItem
-          )
-      );
-    };
-
-  /* ===================================================
-     VERIFIED QR PAYMENT POLLING
-  =================================================== */
-
-  useEffect(() => {
-    if (
-      !payment?.id ||
-      payment.status !==
-        "pending"
-    ) {
-      return undefined;
-    }
-
-    let active = true;
-
-    const timer =
-      window.setInterval(
-        async () => {
-          if (
-            paymentPollRequest.current !==
-            0
-          ) {
-            return;
-          }
-
-          const requestId =
-            Date.now();
-
-          paymentPollRequest.current =
-            requestId;
-
-          try {
-            const response =
-              await getPaymentStatus(
-                payment.id
-              );
-
-            const nextPayment =
-              response?.payment;
-
-            if (
-              active &&
-              paymentPollRequest.current ===
-                requestId &&
-              nextPayment
-            ) {
-              setPayment(
-                nextPayment
-              );
-            }
-          } catch (error) {
-            if (active) {
-              console.error(
-                "PAYMENT STATUS ERROR:",
-                error
-              );
-
-              const status =
-                error?.response
-                  ?.status;
-
-              if (
-                status === 401 ||
-                status === 403 ||
-                status === 404
-              ) {
-                setPayment(
-                  null
-                );
-
-                toast.error(
-                  "This payment is no longer available. Please generate a new QR."
-                );
-              }
-            }
-          } finally {
-            if (
-              paymentPollRequest.current ===
-              requestId
-            ) {
-              paymentPollRequest.current =
-                0;
-            }
-          }
-        },
-        2500
-      );
-
-    return () => {
-      active = false;
-
-      window.clearInterval(
-        timer
-      );
-
-      paymentPollRequest.current =
-        0;
-    };
-  }, [
-    payment?.id,
-    payment?.status,
-  ]);
 
   /* ===================================================
      SUBMIT
@@ -2062,9 +1420,44 @@ const AddReading = () => {
         return;
       }
 
+      if (!activeMachineId) {
+        toast.error(
+          "Please select a machine."
+        );
+
+        return;
+      }
+
       if (!selectedNozzle) {
         toast.error(
           "Selected nozzle was not found."
+        );
+
+        return;
+      }
+
+      if (
+        getMachineIdentity(selectedNozzle).machineId !==
+        activeMachineId
+      ) {
+        toast.error(
+          "Selected nozzle does not belong to the selected machine."
+        );
+
+        return;
+      }
+
+      if (
+        !["petrol", "diesel"].includes(
+          fuelType
+        ) ||
+        fuelType !==
+          String(
+            selectedNozzle.fuelType || ""
+          ).toLowerCase()
+      ) {
+        toast.error(
+          "Fuel type must match the selected nozzle."
         );
 
         return;
@@ -2181,27 +1574,17 @@ const AddReading = () => {
         return;
       }
 
-      if (
-        isEditMode &&
-        paymentMethod ===
-          "qr"
-      ) {
+      if (!validTestLitres) {
         toast.error(
-          "QR payment cannot be selected while editing a reading."
+          "Test litres must be a valid non-negative number."
         );
-
         return;
       }
 
-      if (
-        !PAYMENT_METHODS.has(
-          paymentMethod
-        )
-      ) {
+      if (testLitresValue > grossLitres) {
         toast.error(
-          "Please select a valid payment method."
+          "Test litres cannot exceed the gross litres dispensed."
         );
-
         return;
       }
 
@@ -2221,164 +1604,6 @@ const AddReading = () => {
         return;
       }
 
-      /* =================================================
-         PAYMENT VALIDATION
-      ================================================= */
-
-      let finalPayments =
-        [];
-
-      if (
-        splitPaymentEnabled
-      ) {
-        if (
-          paymentMethod ===
-          "qr"
-        ) {
-          toast.error(
-            "Split payment is not available with Digital QR Payment."
-          );
-
-          return;
-        }
-
-        if (
-          payments.length ===
-          0
-        ) {
-          toast.error(
-            "Please add at least one payment method."
-          );
-
-          return;
-        }
-
-        if (
-          payments.length >
-          4
-        ) {
-          toast.error(
-            "Maximum 4 payment methods are allowed."
-          );
-
-          return;
-        }
-
-        const usedMethods =
-          new Set();
-
-        finalPayments =
-          payments.map(
-            (paymentItem) => {
-              const method =
-                normalizePaymentMethod(
-                  paymentItem?.method
-                );
-
-              const amount =
-                Number(
-                  paymentItem?.amount
-                );
-
-              if (
-                !PAYMENT_METHODS.has(
-                  method
-                )
-              ) {
-                throw new Error(
-                  "Please select a valid payment method for every payment."
-                );
-              }
-
-              if (
-                usedMethods.has(
-                  method
-                )
-              ) {
-                throw new Error(
-                  `Payment method "${PAYMENT_METHOD_LABELS[method]}" cannot be added more than once.`
-                );
-              }
-
-              usedMethods.add(
-                method
-              );
-
-              if (
-                !Number.isFinite(
-                  amount
-                ) ||
-                amount <= 0
-              ) {
-                throw new Error(
-                  "Each payment amount must be greater than zero."
-                );
-              }
-
-              return {
-                method,
-                amount:
-                  roundMoney(
-                    amount
-                  ),
-              };
-            }
-          );
-
-        const calculatedPaymentTotal =
-          roundMoney(
-            finalPayments.reduce(
-              (
-                total,
-                paymentItem
-              ) =>
-                total +
-                paymentItem.amount,
-              0
-            )
-          );
-
-        if (
-          Math.round(
-            calculatedPaymentTotal *
-              100
-          ) !==
-          Math.round(
-            previewAmount *
-              100
-          )
-        ) {
-          toast.error(
-            `Payment total ₹${calculatedPaymentTotal.toFixed(
-              2
-            )} must exactly match sale total ₹${previewAmount.toFixed(
-              2
-            )}.`
-          );
-
-          return;
-        }
-      } else {
-        if (
-          paymentMethod ===
-          "qr"
-        ) {
-          finalPayments =
-            [];
-        } else {
-          finalPayments = [
-            {
-              method:
-                paymentMethod,
-              amount:
-                roundMoney(
-                  previewAmount
-                ),
-            },
-          ];
-        }
-      }
-
       try {
         setLoading(
           true
@@ -2390,8 +1615,14 @@ const AddReading = () => {
 
         if (isEditMode) {
           const requestBody = {
+            machineId: activeMachineId,
             closingReading:
               closing,
+
+            testLitres:
+              Number(testLitresValue.toFixed(2)),
+
+            fuelType,
 
             employeeId: staffId,
 
@@ -2400,28 +1631,6 @@ const AddReading = () => {
             note:
               trimmedNote,
           };
-
-          /*
-            When split payment is enabled,
-            explicitly send the complete breakdown.
-          */
-
-          if (
-            splitPaymentEnabled
-          ) {
-            requestBody.payments =
-              finalPayments;
-          } else {
-            /*
-              Single payment mode.
-              Explicit paymentMethod tells
-              backend to use one payment for
-              the updated sale total.
-            */
-
-            requestBody.paymentMethod =
-              paymentMethod;
-          }
 
           const response =
             await updateNozzleReading(
@@ -2459,56 +1668,15 @@ const AddReading = () => {
         }
 
         /* =================================================
-           NEW QR PAYMENT
-        ================================================= */
-
-        if (
-          paymentMethod ===
-          "qr"
-        ) {
-          setPaymentLoading(
-            true
-          );
-
-          const response =
-            await createPayment({
-              nozzleId,
-
-              shiftName,
-
-              employeeId: staffId,
-
-              closingReading:
-                closing,
-
-              readingDate:
-                date,
-
-              readingTime,
-
-              note:
-                trimmedNote,
-            });
-
-          setPayment(
-            response?.payment ||
-              null
-          );
-
-          toast.success(
-            "Dynamic payment QR generated."
-          );
-
-          return;
-        }
-
-        /* =================================================
            NEW NORMAL READING
         ================================================= */
 
         const response =
           await addNozzleReading({
+            machineId: activeMachineId,
             nozzleId,
+
+            fuelType,
 
             shiftName,
 
@@ -2517,18 +1685,13 @@ const AddReading = () => {
             closingReading:
               closing,
 
+            testLitres:
+              Number(testLitresValue.toFixed(2)),
+
             readingDate:
               date,
 
             readingTime,
-
-            paymentMethod:
-              finalPayments[0]
-                ?.method ||
-              paymentMethod,
-
-            payments:
-              finalPayments,
 
             note:
               trimmedNote,
@@ -2581,49 +1744,6 @@ const AddReading = () => {
           false
         );
 
-        setPaymentLoading(
-          false
-        );
-      }
-    };
-
-  /* ===================================================
-     CANCEL PAYMENT
-  =================================================== */
-
-  const handleCancelPayment =
-    async () => {
-      if (!payment?.id) {
-        setPayment(null);
-
-        return;
-      }
-
-      try {
-        setPaymentLoading(
-          true
-        );
-
-        const response =
-          await cancelPayment(
-            payment.id
-          );
-
-        setPayment(
-          response?.payment ||
-            null
-        );
-      } catch (error) {
-        toast.error(
-          error?.response
-            ?.data?.message ||
-            error?.message ||
-            "Unable to cancel payment."
-        );
-      } finally {
-        setPaymentLoading(
-          false
-        );
       }
     };
 
@@ -2718,8 +1838,8 @@ const AddReading = () => {
                 Nozzle, shift, date and
                 opening reading are locked.
                 Closing reading, staff,
-                reading time, payment details
-                and note can be updated.
+                reading time and note can be
+                updated.
               </p>
             </div>
           </div>
@@ -2729,188 +1849,12 @@ const AddReading = () => {
           PAYMENT
       ================================================= */}
 
-      {payment && (
-        <div className="content-panel payment-step-card">
-
-          <div className="content-panel-header">
-
-            <h2>
-              {payment.status ===
-              "paid"
-                ? "✓ Payment Successful"
-                : payment.status ===
-                    "pending"
-                  ? "Scan & Pay"
-                  : `Payment ${payment.status}`}
-            </h2>
-
-          </div>
-
-          <div className="content-panel-body payment-step-body">
-
-            <p className="payment-amount">
-              ₹
-              {Number(
-                payment.amount ||
-                  0
-              ).toLocaleString(
-                "en-IN",
-                {
-                  minimumFractionDigits:
-                    2,
-                  maximumFractionDigits:
-                    2,
-                }
-              )}
-            </p>
-
-            <p>
-              {String(
-                payment.fuelType ||
-                  ""
-              ).toUpperCase()}{" "}
-              ·{" "}
-              {Number(
-                payment.quantity ||
-                  0
-              ).toFixed(
-                2
-              )}{" "}
-              L · Nozzle{" "}
-              {selectedNozzle?.nozzleNumber ||
-                "-"}
-            </p>
-
-            {payment.status ===
-              "pending" &&
-              payment.qrImageUrl && (
-                <img
-                  className="payment-qr-image"
-                  src={
-                    payment.qrImageUrl
-                  }
-                  alt="Dynamic Razorpay payment QR code"
-                />
-              )}
-
-            {payment.status ===
-              "pending" &&
-              !payment.qrImageUrl && (
-                <p className="payment-status payment-status-failed">
-                  QR information is unavailable.
-                  Please cancel and generate a
-                  new QR.
-                </p>
-              )}
-
-            <p
-              className={`payment-status payment-status-${payment.status}`}
-            >
-              {payment.status ===
-                "pending" &&
-                "Waiting for payment..."}
-
-              {payment.status ===
-                "paid" &&
-                "Sale recorded successfully."}
-
-              {payment.status ===
-                "failed" &&
-                (payment.failureReason ||
-                  "Payment failed.")}
-
-              {payment.status ===
-                "expired" &&
-                "Payment expired. Generate a new QR to retry."}
-
-              {payment.status ===
-                "cancelled" &&
-                "Payment cancelled."}
-            </p>
-
-            {payment.status ===
-              "paid" && (
-              <p>
-                Payment:{" "}
-                {String(
-                  payment.method ||
-                    "upi"
-                ).toUpperCase()}{" "}
-                · Transaction ID:{" "}
-                {payment.providerPaymentId ||
-                  "-"}
-              </p>
-            )}
-
-            <div className="modal-actions">
-
-              {payment.status ===
-                "pending" && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={
-                    handleCancelPayment
-                  }
-                  disabled={
-                    paymentLoading
-                  }
-                >
-                  Cancel
-                </button>
-              )}
-
-              {payment.status ===
-              "paid" ? (
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() => {
-                    setPayment(
-                      null
-                    );
-
-                    navigate(
-                      "/nozzle/readings"
-                    );
-                  }}
-                >
-                  Continue
-                </button>
-              ) : payment.status !==
-                "pending" ? (
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() =>
-                    setPayment(
-                      null
-                    )
-                  }
-                >
-                  Generate New QR
-                </button>
-              ) : null}
-
-            </div>
-
-          </div>
-
-        </div>
-      )}
-
       {/* =================================================
           MAIN FORM
       ================================================= */}
 
       <div
         className="content-panel"
-        style={{
-          display:
-            payment
-              ? "none"
-              : undefined,
-        }}
       >
 
         <div className="content-panel-header">
@@ -2949,6 +1893,52 @@ const AddReading = () => {
             >
 
               {/* =================================================
+                  MACHINE
+              ================================================= */}
+
+              <div className="form-group">
+                <label htmlFor="reading-machine">
+                  Machine *
+                </label>
+
+                <select
+                  id="reading-machine"
+                  value={activeMachineId}
+                  onChange={handleMachineChange}
+                  disabled={
+                    nozzleLoading ||
+                    loading ||
+                    machineOptions.length === 0 ||
+                    isEditMode
+                  }
+                  required
+                >
+                  <option value="">
+                    {nozzleLoading
+                      ? "Loading machines..."
+                      : "Select Machine"}
+                  </option>
+                  {machineOptions.map((machine) => (
+                    <option
+                      key={machine.machineId}
+                      value={machine.machineId}
+                    >
+                      {machine.machineName}
+                      {machine.machineNumber
+                        ? ` (${machine.machineNumber})`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+
+                {isEditMode && (
+                  <small>
+                    Machine cannot be changed while editing a saved reading.
+                  </small>
+                )}
+              </div>
+
+              {/* =================================================
                   NOZZLE
               ================================================= */}
 
@@ -2977,8 +1967,8 @@ const AddReading = () => {
                   disabled={
                     nozzleLoading ||
                     loading ||
-                    nozzles.length ===
-                      0 ||
+                    !activeMachineId ||
+                    machineNozzles.length === 0 ||
                     isEditMode
                   }
                   required
@@ -3003,7 +1993,7 @@ const AddReading = () => {
                       : "Select Nozzle"}
                   </option>
 
-                  {nozzles.map(
+                  {machineNozzles.map(
                     (
                       nozzle
                     ) => (
@@ -3051,8 +2041,8 @@ const AddReading = () => {
                 )}
 
                 {!nozzleLoading &&
-                  nozzles.length ===
-                    0 && (
+                  activeMachineId &&
+                  machineNozzles.length === 0 && (
                     <small
                       style={{
                         display:
@@ -3063,8 +2053,7 @@ const AddReading = () => {
                           0.7,
                       }}
                     >
-                      No active nozzles
-                      are available.
+                      No active nozzles are configured for this machine.
                     </small>
                   )}
 
@@ -3462,7 +2451,7 @@ const AddReading = () => {
                           "#e11d48",
                       }}
                     >
-                      Fuel Sold
+                      Net Selling Litres
                     </h4>
 
                     <h2
@@ -3660,92 +2649,38 @@ const AddReading = () => {
 
               </div>
 
-              {/* =================================================
-                  PAYMENT / NOTE
-              ================================================= */}
-
               <div className="form-row">
-
                 <div className="form-group">
 
-                  <label
-                    htmlFor="payment-method"
-                  >
-                    Payment Method *
+                  <label htmlFor="reading-test-litres">
+                    Test (Litres) *
                   </label>
 
-                  <select
-                    id="payment-method"
-                    value={
-                      paymentMethod
+                  <input
+                    id="reading-test-litres"
+                    type="number"
+                    min="0"
+                    max={grossLitres > 0 ? grossLitres : undefined}
+                    step="0.01"
+                    value={testLitres}
+                    onChange={(event) =>
+                      setTestLitres(event.target.value)
                     }
-                    onChange={
-                      handlePaymentMethodChange
-                    }
-                    disabled={
-                      loading ||
-                      splitPaymentEnabled
-                    }
+                    disabled={!selectedNozzle || loading}
                     required
+                  />
+
+                  <small
+                    style={{
+                      display: "block",
+                      marginTop: "6px",
+                      color: testExceedsGross ? "#dc2626" : undefined,
+                    }}
                   >
-
-                    <option value="cash">
-                      Cash
-                    </option>
-
-                    {!isEditMode && (
-                      <option value="qr">
-                        Digital QR Payment
-                      </option>
-                    )}
-
-                    <option value="upi">
-                      UPI (manual)
-                    </option>
-
-                    <option value="card">
-                      Card
-                    </option>
-
-                    <option value="credit">
-                      Credit
-                    </option>
-
-                  </select>
-
-                  {splitPaymentEnabled && (
-                    <small
-                      style={{
-                        display:
-                          "block",
-                        marginTop:
-                          "6px",
-                        opacity:
-                          0.65,
-                      }}
-                    >
-                      Payment method is controlled
-                      below by the split-payment
-                      rows.
-                    </small>
-                  )}
-
-                  {isEditMode && (
-                    <small
-                      style={{
-                        display:
-                          "block",
-                        marginTop:
-                          "6px",
-                        opacity:
-                          0.65,
-                      }}
-                    >
-                      QR payment is not
-                      available when editing
-                      an existing sale.
-                    </small>
-                  )}
+                    {testExceedsGross
+                      ? "Test litres cannot exceed gross litres."
+                      : `Gross dispense: ${grossLitres.toFixed(2)} L. Test fuel is excluded from sales.`}
+                  </small>
 
                 </div>
 
@@ -3785,484 +2720,11 @@ const AddReading = () => {
               </div>
 
               {/* =================================================
-                  SPLIT PAYMENT TOGGLE
-              ================================================= */}
-
-              {paymentMethod !==
-                "qr" && (
-                <div
-                  style={{
-                    marginTop:
-                      "4px",
-                    marginBottom:
-                      "16px",
-                    padding:
-                      "14px 16px",
-                    border:
-                      "1px solid #cbd5e1",
-                    borderRadius:
-                      "10px",
-                    background:
-                      "#f8fafc",
-                  }}
-                >
-
-                  <label
-                    htmlFor="split-payment"
-                    style={{
-                      display:
-                        "flex",
-                      alignItems:
-                        "center",
-                      gap:
-                        "10px",
-                      cursor:
-                        loading
-                          ? "default"
-                          : "pointer",
-                      fontWeight:
-                        "600",
-                    }}
-                  >
-
-                    <input
-                      id="split-payment"
-                      type="checkbox"
-                      checked={
-                        splitPaymentEnabled
-                      }
-                      onChange={
-                        handleSplitPaymentToggle
-                      }
-                      disabled={
-                        loading
-                      }
-                      style={{
-                        width:
-                          "18px",
-                        height:
-                          "18px",
-                      }}
-                    />
-
-                    Split Payment
-                  </label>
-
-                  <small
-                    style={{
-                      display:
-                        "block",
-                      marginTop:
-                        "6px",
-                      marginLeft:
-                        "28px",
-                      opacity:
-                        0.7,
-                    }}
-                  >
-                    Use multiple payment methods
-                    for one sale, for example
-                    Cash + UPI + Card.
-                  </small>
-
-                </div>
-              )}
-
-              {/* =================================================
-                  SPLIT PAYMENT ROWS
-              ================================================= */}
-
-              {splitPaymentEnabled && (
-                <div
-                  className="content-panel"
-                  style={{
-                    marginTop:
-                      "12px",
-                    marginBottom:
-                      "16px",
-                    border:
-                      paymentTotalMatches
-                        ? "1px solid #86efac"
-                        : "1px solid #cbd5e1",
-                    background:
-                      paymentTotalMatches
-                        ? "#f0fdf4"
-                        : "#f8fafc",
-                  }}
-                >
-
-                  <div
-                    className="content-panel-header"
-                    style={{
-                      display:
-                        "flex",
-                      alignItems:
-                        "center",
-                      justifyContent:
-                        "space-between",
-                      gap:
-                        "12px",
-                      flexWrap:
-                        "wrap",
-                    }}
-                  >
-
-                    <h3
-                      style={{
-                        margin:
-                          0,
-                      }}
-                    >
-                      Payment Breakdown
-                    </h3>
-
-                    <span
-                      style={{
-                        fontSize:
-                          "13px",
-                        fontWeight:
-                          "600",
-                      }}
-                    >
-                      Total: ₹
-                      {previewAmount.toFixed(
-                        2
-                      )}
-                    </span>
-
-                  </div>
-
-                  <div className="content-panel-body">
-
-                    {payments.map(
-                      (
-                        paymentItem,
-                        index
-                      ) => {
-
-                        const usedMethods =
-                          new Set(
-                            payments
-                              .filter(
-                                (
-                                  _,
-                                  paymentIndex
-                                ) =>
-                                  paymentIndex !==
-                                  index
-                              )
-                              .map(
-                                (
-                                  item
-                                ) =>
-                                  item.method
-                              )
-                          );
-
-                        return (
-                          <div
-                            key={
-                              `${paymentItem.method}-${index}`
-                            }
-                            style={{
-                              display:
-                                "grid",
-                              gridTemplateColumns:
-                                "minmax(130px, 1fr) minmax(130px, 1fr) auto",
-                              gap:
-                                "10px",
-                              alignItems:
-                                "end",
-                              marginBottom:
-                                "12px",
-                            }}
-                          >
-
-                            <div className="form-group">
-                              <label
-                                htmlFor={`payment-method-${index}`}
-                              >
-                                Method
-                              </label>
-
-                              <select
-                                id={`payment-method-${index}`}
-                                value={
-                                  paymentItem.method
-                                }
-                                onChange={(
-                                  event
-                                ) =>
-                                  changePaymentRowMethod(
-                                    index,
-                                    event.target
-                                      .value
-                                  )
-                                }
-                                disabled={
-                                  loading
-                                }
-                              >
-
-                                {Array.from(
-                                  PAYMENT_METHODS
-                                ).map(
-                                  (
-                                    method
-                                  ) => (
-                                    <option
-                                      key={
-                                        method
-                                      }
-                                      value={
-                                        method
-                                      }
-                                      disabled={usedMethods.has(
-                                        method
-                                      )}
-                                    >
-                                      {
-                                        PAYMENT_METHOD_LABELS[
-                                          method
-                                        ]
-                                      }
-                                    </option>
-                                  )
-                                )}
-
-                              </select>
-                            </div>
-
-                            <div className="form-group">
-                              <label
-                                htmlFor={`payment-amount-${index}`}
-                              >
-                                Amount
-                              </label>
-
-                              <input
-                                id={`payment-amount-${index}`}
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                value={
-                                  paymentItem.amount
-                                }
-                                onChange={(
-                                  event
-                                ) =>
-                                  changePaymentRowAmount(
-                                    index,
-                                    event.target
-                                      .value
-                                  )
-                                }
-                                disabled={
-                                  loading
-                                }
-                                placeholder="0.00"
-                              />
-                            </div>
-
-                            <button
-                              type="button"
-                              className="secondary-button"
-                              onClick={() =>
-                                removePaymentRow(
-                                  index
-                                )
-                              }
-                              disabled={
-                                loading ||
-                                payments.length <=
-                                  1
-                              }
-                              style={{
-                                minHeight:
-                                  "42px",
-                                marginBottom:
-                                  "0",
-                              }}
-                            >
-                              Remove
-                            </button>
-
-                          </div>
-                        );
-                      }
-                    )}
-
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      onClick={
-                        addPaymentRow
-                      }
-                      disabled={
-                        loading ||
-                        payments.length >=
-                          4
-                      }
-                    >
-                      + Add Payment Method
-                    </button>
-
-                    {/* PAYMENT SUMMARY */}
-
-                    <div
-                      style={{
-                        marginTop:
-                          "16px",
-                        padding:
-                          "14px",
-                        borderRadius:
-                          "8px",
-                        background:
-                          "#ffffff",
-                        border:
-                          "1px solid #e2e8f0",
-                      }}
-                    >
-
-                      <div
-                        style={{
-                          display:
-                            "flex",
-                          justifyContent:
-                            "space-between",
-                          gap:
-                            "12px",
-                          marginBottom:
-                            "6px",
-                        }}
-                      >
-                        <span>
-                          Sale Total
-                        </span>
-
-                        <strong>
-                          ₹
-                          {previewAmount.toFixed(
-                            2
-                          )}
-                        </strong>
-                      </div>
-
-                      <div
-                        style={{
-                          display:
-                            "flex",
-                          justifyContent:
-                            "space-between",
-                          gap:
-                            "12px",
-                          marginBottom:
-                            "6px",
-                        }}
-                      >
-                        <span>
-                          Payment Total
-                        </span>
-
-                        <strong>
-                          ₹
-                          {paymentTotal.toFixed(
-                            2
-                          )}
-                        </strong>
-                      </div>
-
-                      <div
-                        style={{
-                          display:
-                            "flex",
-                          justifyContent:
-                            "space-between",
-                          gap:
-                            "12px",
-                          fontWeight:
-                            "700",
-                          color:
-                            Math.abs(
-                              paymentRemaining
-                            ) <
-                            0.01
-                              ? "#15803d"
-                              : "#dc2626",
-                        }}
-                      >
-                        <span>
-                          {paymentRemaining >
-                          0
-                            ? "Remaining"
-                            : paymentRemaining <
-                                0
-                              ? "Excess"
-                              : "Remaining"}
-                        </span>
-
-                        <span>
-                          ₹
-                          {Math.abs(
-                            paymentRemaining
-                          ).toFixed(
-                            2
-                          )}
-                        </span>
-                      </div>
-
-                    </div>
-
-                    {previewAmount >
-                      0 &&
-                      !paymentTotalMatches && (
-                        <p
-                          style={{
-                            margin:
-                              "12px 0 0",
-                            color:
-                              "#dc2626",
-                            fontSize:
-                              "13px",
-                            fontWeight:
-                              "600",
-                          }}
-                        >
-                          Payment amounts must
-                          exactly match the sale
-                          total before saving.
-                        </p>
-                      )}
-
-                    {paymentTotalMatches && (
-                      <p
-                        style={{
-                          margin:
-                            "12px 0 0",
-                          color:
-                            "#15803d",
-                          fontSize:
-                            "13px",
-                          fontWeight:
-                            "600",
-                        }}
-                      >
-                        ✓ Payment breakdown
-                        matches the sale total.
-                      </p>
-                    )}
-
-                  </div>
-
-                </div>
-              )}
-
-              {/* =================================================
                   SALE PREVIEW
               ================================================= */}
 
               {selectedNozzle &&
-                litresSold >
+                grossLitres >
                   0 && (
                   <div
                     className="content-panel"
@@ -4363,7 +2825,37 @@ const AddReading = () => {
                             "#e11d48",
                         }}
                       >
-                        Litres:
+                        Gross Litres:
+                      </strong>{" "}
+                      {grossLitres.toFixed(
+                        2
+                      )}{" "}
+                      L
+                    </p>
+
+                    <p>
+                      <strong
+                        style={{
+                          color:
+                            "#e11d48",
+                        }}
+                      >
+                        Test Litres:
+                      </strong>{" "}
+                      {validTestLitres
+                        ? testLitresValue.toFixed(2)
+                        : "Invalid"}{" "}
+                      L
+                    </p>
+
+                    <p>
+                      <strong
+                        style={{
+                          color:
+                            "#e11d48",
+                        }}
+                      >
+                        Net Selling Litres:
                       </strong>{" "}
                       {litresSold.toFixed(
                         2
@@ -4420,100 +2912,6 @@ const AddReading = () => {
                         : "Backend will calculate the amount"}
                     </p>
 
-                    {splitPaymentEnabled && (
-                      <div
-                        style={{
-                          marginTop:
-                            "12px",
-                          padding:
-                            "12px",
-                          borderRadius:
-                            "8px",
-                          background:
-                            "#f8fafc",
-                          border:
-                            "1px solid #e2e8f0",
-                        }}
-                      >
-
-                        <strong>
-                          Payment Breakdown
-                        </strong>
-
-                        {payments.map(
-                          (
-                            paymentItem,
-                            index
-                          ) => (
-                            <div
-                              key={
-                                index
-                              }
-                              style={{
-                                display:
-                                  "flex",
-                                justifyContent:
-                                  "space-between",
-                                gap:
-                                  "12px",
-                                marginTop:
-                                  "6px",
-                                fontSize:
-                                  "13px",
-                              }}
-                            >
-                              <span>
-                                {PAYMENT_METHOD_LABELS[
-                                  paymentItem
-                                    .method
-                                ] ||
-                                  paymentItem.method}
-                              </span>
-
-                              <strong>
-                                ₹
-                                {Number(
-                                  paymentItem.amount ||
-                                    0
-                                ).toFixed(
-                                  2
-                                )}
-                              </strong>
-                            </div>
-                          )
-                        )}
-
-                        <div
-                          style={{
-                            display:
-                              "flex",
-                            justifyContent:
-                              "space-between",
-                            borderTop:
-                              "1px solid #e2e8f0",
-                            marginTop:
-                              "8px",
-                            paddingTop:
-                              "8px",
-                            fontWeight:
-                              "700",
-                          }}
-                        >
-                          <span>
-                            Payment Total
-                          </span>
-
-                          <span>
-                            ₹
-                            {paymentTotal.toFixed(
-                              2
-                            )}
-                          </span>
-                        </div>
-
-                      </div>
-                    )}
-
                     {isEditMode && (
                       <small>
                         The backend will
@@ -4522,16 +2920,6 @@ const AddReading = () => {
                         transactionally.
                       </small>
                     )}
-
-                    {!isEditMode &&
-                      paymentMethod ===
-                        "qr" && (
-                        <small>
-                          Final amount is
-                          calculated and verified
-                          by the backend.
-                        </small>
-                      )}
 
                   </div>
                 )}
@@ -4572,24 +2960,16 @@ const AddReading = () => {
                       0 ||
                     !isValidTime(
                       readingTime
-                    ) ||
-                    (splitPaymentEnabled &&
-                      !paymentTotalMatches)
+                    )
                   }
                 >
                   {loading
                     ? isEditMode
                       ? "Updating..."
-                      : paymentMethod ===
-                          "qr"
-                        ? "Generating QR..."
-                        : "Saving..."
+                      : "Saving..."
                     : isEditMode
                       ? "Update Reading"
-                      : paymentMethod ===
-                          "qr"
-                        ? "Generate QR & Pay"
-                        : "Save Reading"}
+                      : "Save Reading"}
                 </button>
 
               </div>

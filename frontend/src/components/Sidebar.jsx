@@ -114,6 +114,10 @@ const Sidebar = ({
           name: "Payment Summary",
           path: "/sales/payments",
         },
+        {
+          name: "Payment Management",
+          path: "/payment-management",
+        },
       ],
     },
 

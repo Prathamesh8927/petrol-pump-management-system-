@@ -4,8 +4,10 @@ import api from "./api";
    GET NOZZLES
 ===================================================== */
 
-export const getNozzles = async () => {
-  const response = await api.get("/nozzles");
+export const getNozzles = async (machineId = "") => {
+  const response = machineId
+    ? await api.get("/nozzles", { params: { machineId } })
+    : await api.get("/nozzles");
 
   return response?.data ?? response;
 };
@@ -121,12 +123,10 @@ export const updateNozzleReading = async (
 };
 
 /* =====================================================
-   GET COMPLETE NOZZLE READING HISTORY
+   LEGACY NOZZLE READING HISTORY REQUEST
 
-   ReadingHistory uses this function.
-
-   The history flag is intentionally preserved
-   for compatibility with the existing backend.
+   Retained for existing reading-form callers.
+   The history page uses the paginated request below.
 ===================================================== */
 
 export const getNozzleReadingHistory =
@@ -153,16 +153,24 @@ export const getNozzleReadingHistory =
    - staff
    - nozzle
    - payment method
+   - date range
+   - fuel type
+   - machine/nozzle text search
 ===================================================== */
 
 export const getNozzleReadings = async ({
   page = 1,
   limit = 50,
   date = "",
+  dateFrom = "",
+  dateTo = "",
   shift = "",
   staffId = "",
   nozzleId = "",
   paymentMethod = "",
+  fuelType = "",
+  search = "",
+  signal,
 } = {}) => {
   const params = {
     page,
@@ -171,6 +179,14 @@ export const getNozzleReadings = async ({
 
   if (date) {
     params.date = date;
+  }
+
+  if (dateFrom) {
+    params.dateFrom = dateFrom;
+  }
+
+  if (dateTo) {
+    params.dateTo = dateTo;
   }
 
   if (shift) {
@@ -189,10 +205,19 @@ export const getNozzleReadings = async ({
     params.paymentMethod = paymentMethod;
   }
 
+  if (fuelType) {
+    params.fuelType = fuelType;
+  }
+
+  if (search) {
+    params.search = search;
+  }
+
   const response = await api.get(
     "/nozzles/readings",
     {
       params,
+      signal,
     }
   );
 

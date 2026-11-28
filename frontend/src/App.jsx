@@ -129,6 +129,10 @@ const ReadingHistory = lazy(() =>
   import("./pages/nozzle/ReadingHistory")
 );
 
+const AddPaymentCollection = lazy(() =>
+  import("./pages/payments/AddPaymentCollection")
+);
+
 /* =====================================================
    SALES
 ===================================================== */
@@ -478,6 +482,27 @@ function App() {
               element={
                 <Navigate
                   to="/nozzle/readings/add"
+                  replace
+                />
+              }
+            />
+
+            {/* =================================================
+                PAYMENT MANAGEMENT
+            ================================================= */}
+
+            <Route
+              path="/payment-management"
+              element={
+                <AddPaymentCollection />
+              }
+            />
+
+            <Route
+              path="/payment-management/add"
+              element={
+                <Navigate
+                  to="/payment-management"
                   replace
                 />
               }

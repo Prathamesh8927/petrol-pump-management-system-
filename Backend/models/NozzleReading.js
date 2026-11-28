@@ -107,6 +107,12 @@ const nozzleReadingSchema =
         min: 0,
       },
 
+      testLitres: {
+        type: Number,
+        default: 0,
+        min: 0,
+      },
+
       /* =====================================
          PRICE
       ===================================== */

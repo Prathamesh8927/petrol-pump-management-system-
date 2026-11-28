@@ -5,6 +5,9 @@ import NozzleReading from "../models/NozzleReading.js";
 import FuelStock from "../models/FuelStock.js";
 import LedgerCustomer from "../models/LedgerCustomer.js";
 import Expense from "../models/Expense.js";
+import {
+  getDailyMachineSummary,
+} from "../services/dailySalesService.js";
 
 /* =====================================================
    CONSTANTS
@@ -659,6 +662,7 @@ export const getDashboardSummary =
         customers,
         expenses,
         ledgerCollection,
+        machineDailySummary,
       ] = await Promise.all([
         /* ===================================
            NOZZLE READINGS
@@ -755,6 +759,10 @@ export const getDashboardSummary =
         =================================== */
 
         ledgerCollectionPromise,
+        getDailyMachineSummary(
+          pumpId,
+          date
+        ),
       ]);
 
       /* =====================================
@@ -916,6 +924,19 @@ export const getDashboardSummary =
             breakdown.credit
           );
       }
+
+      todaySales =
+        machineDailySummary.summary.totalSales;
+      petrolSold =
+        machineDailySummary.summary.petrolLitres;
+      dieselSold =
+        machineDailySummary.summary.dieselLitres;
+      cashSales =
+        machineDailySummary.summary.cash;
+      upiSales =
+        machineDailySummary.summary.upi;
+      cardSales =
+        machineDailySummary.summary.card;
 
       /* =====================================
          STOCK SUMMARY
@@ -1115,6 +1136,16 @@ export const getDashboardSummary =
             dieselSold
           ),
 
+        petrolSales:
+          roundMoney(
+            machineDailySummary.summary.petrolSales
+          ),
+
+        dieselSales:
+          roundMoney(
+            machineDailySummary.summary.dieselSales
+          ),
+
         totalFuelSold:
           roundMoney(
             totalFuelSold
@@ -1157,6 +1188,12 @@ export const getDashboardSummary =
 
         totalSales:
           summary.todaySales,
+
+        totalPayment:
+          machineDailySummary.summary.totalPayment,
+
+        ledger:
+          machineDailySummary.summary.ledger,
 
         creditSale:
           summary.creditSales,

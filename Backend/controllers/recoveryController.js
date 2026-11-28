@@ -3,6 +3,8 @@ import mongoose from "mongoose";
 import DeletedRecord from "../models/DeletedRecord.js";
 import LedgerCustomer from "../models/LedgerCustomer.js";
 import LedgerEntry from "../models/LedgerEntry.js";
+import PaymentCollection from "../models/PaymentCollection.js";
+import Machine from "../models/Machine.js";
 
 import {
   findDeletedRecord,
@@ -53,7 +55,9 @@ const ALLOWED_RESTORE_MODELS = new Set([
   "Expense",
   "Employee",
   "Nozzle",
+  "Machine",
   "FuelStock",
+  "PaymentCollection",
 ]);
 
 const PROTECTED_RESTORE_FIELDS = new Set([
@@ -304,7 +308,11 @@ const getRegisteredModel = (
   }
 
   const Model =
-    mongoose.models[normalizedModel];
+    normalizedModel === PaymentCollection.modelName
+      ? PaymentCollection
+      : normalizedModel === Machine.modelName
+        ? Machine
+        : mongoose.models[normalizedModel];
 
   if (!Model) {
     throw createControllerError(

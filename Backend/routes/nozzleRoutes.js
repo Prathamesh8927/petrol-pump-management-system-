@@ -35,10 +35,13 @@ router.use(authMiddleware);
  * - page
  * - limit
  * - date
+ * - dateFrom / dateTo
  * - shift
  * - staffId / employeeId
  * - nozzleId
  * - paymentMethod
+ * - fuelType
+ * - search (machine name or nozzle number)
  */
 router.get(
   "/readings",

@@ -12,6 +12,12 @@ const nozzleSchema = new mongoose.Schema(
       immutable: true,
     },
 
+    machineId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Machine",
+      default: null,
+    },
+
     // ==================================================
     // NOZZLE NUMBER
     // ==================================================
@@ -41,7 +47,6 @@ const nozzleSchema = new mongoose.Schema(
       required: true,
       lowercase: true,
       trim: true,
-      immutable: true,
     },
 
     // ==================================================
@@ -75,29 +80,33 @@ const nozzleSchema = new mongoose.Schema(
 ===================================================== */
 
 /*
- * 1. UNIQUE NOZZLE NUMBER PER PUMP
+ * 1. UNIQUE NOZZLE NUMBER PER MACHINE
  *
  * Business rule:
  *
- * Pump A:
+ * Machine A:
  *   Nozzle 1
  *   Nozzle 2
  *
- * Pump B:
+ * Machine B:
  *   Nozzle 1
  *   Nozzle 2
  *
- * This is allowed because uniqueness is scoped
- * to pumpId.
+ * The partial index keeps un-migrated historical
+ * nozzle records readable until the migration runs.
  */
 nozzleSchema.index(
   {
     pumpId: 1,
+    machineId: 1,
     nozzleNumber: 1,
   },
   {
     unique: true,
-    name: "uniq_nozzle_pump_number",
+    partialFilterExpression: {
+      machineId: { $type: "objectId" },
+    },
+    name: "uniq_nozzle_machine_number",
   }
 );
 

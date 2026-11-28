@@ -1,5 +1,8 @@
 import Sale from "../models/Sale.js";
 import NozzleReading from "../models/NozzleReading.js";
+import {
+  getDailyMachineSummary,
+} from "../services/dailySalesService.js";
 
 /* =====================================================
    CONSTANTS
@@ -458,6 +461,7 @@ export const getDailySales =
       const [
         readings,
         manualSales,
+        machineSummary,
       ] = await Promise.all([
         NozzleReading.find({
           pumpId,
@@ -492,6 +496,11 @@ export const getDailySales =
             createdAt: -1,
           })
           .lean(),
+
+        getDailyMachineSummary(
+          pumpId,
+          date
+        ),
       ]);
 
       /*
@@ -547,6 +556,30 @@ export const getDailySales =
         }
       );
 
+      summary.totalSale =
+        machineSummary.summary.totalSales;
+      summary.petrolSale =
+        machineSummary.summary.petrolSales;
+      summary.dieselSale =
+        machineSummary.summary.dieselSales;
+      summary.petrolLitres =
+        machineSummary.summary.petrolLitres;
+      summary.dieselLitres =
+        machineSummary.summary.dieselLitres;
+      summary.totalLitres =
+        machineSummary.summary.totalLitres;
+      summary.cash =
+        machineSummary.summary.cash;
+      summary.upi =
+        machineSummary.summary.upi;
+      summary.card =
+        machineSummary.summary.card;
+      summary.credit = 0;
+      summary.totalPayment =
+        machineSummary.summary.totalPayment;
+      summary.ledger =
+        machineSummary.summary.ledger;
+
       roundSummary(summary);
 
       return res.status(200).json({
@@ -560,6 +593,8 @@ export const getDailySales =
         sales,
 
         summary,
+        machineSummaries:
+          machineSummary.machines,
       });
     } catch (error) {
       console.error(

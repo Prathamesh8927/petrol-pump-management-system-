@@ -7,6 +7,7 @@ import FuelPurchase from "../models/FuelPurchase.js";
 import FuelStock from "../models/FuelStock.js";
 import LedgerCustomer from "../models/LedgerCustomer.js";
 import LedgerEntry from "../models/LedgerEntry.js";
+import PaymentCollection from "../models/PaymentCollection.js";
 
 /* =====================================================
    CONSTANTS
@@ -484,6 +485,7 @@ const buildReport = async (
     ledgerEntries,
     fuelStocks,
     pendingCustomers,
+    paymentCollections,
   ] = await Promise.all([
     /* -------------------------------------------------
        NOZZLE SALES
@@ -731,6 +733,21 @@ const buildReport = async (
         ].join(" ")
       )
       .lean(),
+
+    PaymentCollection.find({
+      pumpId: normalizedPumpId,
+      $or: [
+        { businessDate: dateFilter },
+        {
+          businessDate: { $exists: false },
+          date: dateFilter,
+        },
+      ],
+    })
+      .select(
+        "businessDate date cash upi card cashAmount upiAmount cardAmount"
+      )
+      .lean(),
   ]);
 
   /* ===================================================
@@ -963,6 +980,166 @@ const buildReport = async (
     creditSales +=
       breakdown.credit;
   }
+
+  const nozzleSalesByDate = new Map();
+  for (const reading of nozzleReadings) {
+    const readingDate = String(reading.readingDate || "");
+    nozzleSalesByDate.set(
+      readingDate,
+      (nozzleSalesByDate.get(readingDate) || 0) +
+        toNumber(reading.totalAmount)
+    );
+  }
+
+  const paymentTotalsByDate = new Map();
+  cashSales = 0;
+  upiSales = 0;
+  cardSales = 0;
+
+  for (const record of paymentCollections) {
+    const paymentDate = String(
+      record.businessDate || record.date || ""
+    );
+    const cash = toNumber(record.cash ?? record.cashAmount);
+    const upi = toNumber(record.upi ?? record.upiAmount);
+    const card = toNumber(record.card ?? record.cardAmount);
+
+    cashSales += cash;
+    upiSales += upi;
+    cardSales += card;
+    paymentTotalsByDate.set(
+      paymentDate,
+      (paymentTotalsByDate.get(paymentDate) || 0) +
+        cash +
+        upi +
+        card
+    );
+  }
+
+  const totalPayment = roundNumber(
+    cashSales + upiSales + cardSales
+  );
+  const reportDates = new Set([
+    ...nozzleSalesByDate.keys(),
+    ...paymentTotalsByDate.keys(),
+  ]);
+  const ledger = roundNumber(
+    Array.from(reportDates).reduce(
+      (total, reportDate) =>
+        total +
+        Math.max(
+          0,
+          (nozzleSalesByDate.get(reportDate) || 0) -
+            (paymentTotalsByDate.get(reportDate) || 0)
+        ),
+      0
+    )
+  );
+
+  const trendByDate = new Map();
+  const dayCount = getDateDifferenceInDays(from, to) ?? 0;
+
+  for (let offset = 0; offset <= dayCount; offset += 1) {
+    const trendDate = addDays(from, offset);
+    trendByDate.set(trendDate, {
+      date: trendDate,
+      petrolSales: 0,
+      dieselSales: 0,
+      cash: 0,
+      upi: 0,
+      card: 0,
+    });
+  }
+
+  for (const reading of nozzleReadings) {
+    const trend = trendByDate.get(String(reading.readingDate || ""));
+    if (!trend) {
+      continue;
+    }
+
+    const amount = toNumber(reading.totalAmount);
+    const fuelType = normalizeFuelType(reading.fuelType);
+
+    if (fuelType === "petrol") {
+      trend.petrolSales += amount;
+    } else if (fuelType === "diesel") {
+      trend.dieselSales += amount;
+    }
+  }
+
+  for (const record of paymentCollections) {
+    const paymentDate = String(
+      record.businessDate || record.date || ""
+    );
+    const trend = trendByDate.get(paymentDate);
+    if (!trend) {
+      continue;
+    }
+
+    trend.cash += toNumber(record.cash ?? record.cashAmount);
+    trend.upi += toNumber(record.upi ?? record.upiAmount);
+    trend.card += toNumber(record.card ?? record.cardAmount);
+  }
+
+  const dailyTrends = Array.from(trendByDate.values()).map((trend) => {
+    const petrolSales = roundNumber(trend.petrolSales);
+    const dieselSales = roundNumber(trend.dieselSales);
+    const cash = roundNumber(trend.cash);
+    const upi = roundNumber(trend.upi);
+    const card = roundNumber(trend.card);
+    const totalSales = roundNumber(petrolSales + dieselSales);
+    const totalPayment = roundNumber(cash + upi + card);
+
+    return {
+      date: trend.date,
+      petrolSales,
+      dieselSales,
+      cash,
+      upi,
+      card,
+      totalSales,
+      totalPayment,
+      ledger: roundNumber(totalSales - totalPayment),
+    };
+  });
+
+  const chartTotals = dailyTrends.reduce(
+    (totals, trend) => ({
+      petrolSales: totals.petrolSales + trend.petrolSales,
+      dieselSales: totals.dieselSales + trend.dieselSales,
+      cash: totals.cash + trend.cash,
+      upi: totals.upi + trend.upi,
+      card: totals.card + trend.card,
+    }),
+    {
+      petrolSales: 0,
+      dieselSales: 0,
+      cash: 0,
+      upi: 0,
+      card: 0,
+    }
+  );
+  const chartPetrolSales = roundNumber(chartTotals.petrolSales);
+  const chartDieselSales = roundNumber(chartTotals.dieselSales);
+  const chartCash = roundNumber(chartTotals.cash);
+  const chartUpi = roundNumber(chartTotals.upi);
+  const chartCard = roundNumber(chartTotals.card);
+  const chartTotalSales = roundNumber(
+    chartPetrolSales + chartDieselSales
+  );
+  const chartTotalPayment = roundNumber(
+    chartCash + chartUpi + chartCard
+  );
+  const chartSummary = {
+    petrolSales: chartPetrolSales,
+    dieselSales: chartDieselSales,
+    cash: chartCash,
+    upi: chartUpi,
+    card: chartCard,
+    totalSales: chartTotalSales,
+    totalPayment: chartTotalPayment,
+    ledger: roundNumber(chartTotalSales - chartTotalPayment),
+  };
 
   /* ===================================================
      EXPENSE SUMMARY
@@ -1240,6 +1417,12 @@ const buildReport = async (
         totalSales
       ),
 
+    totalFuelSales:
+      roundNumber(
+        petrolSalesAmount +
+          dieselSalesAmount
+      ),
+
     totalExpenses:
       roundNumber(
         totalExpenses
@@ -1294,6 +1477,12 @@ const buildReport = async (
       roundNumber(
         cardSales
       ),
+
+    totalPayment:
+      totalPayment,
+
+    ledger:
+      ledger,
 
     creditSales:
       roundNumber(
@@ -1428,6 +1617,8 @@ const buildReport = async (
     to,
 
     summary,
+    chartSummary,
+    dailyTrends,
 
     /*
      * Keep existing sales property.

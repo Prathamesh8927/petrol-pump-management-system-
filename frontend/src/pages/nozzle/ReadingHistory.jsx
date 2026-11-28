@@ -22,6 +22,8 @@ import {
   FileDown,
   ChevronDown,
   ChevronUp,
+  Eye,
+  Pencil,
 } from "lucide-react";
 
 import {
@@ -31,7 +33,7 @@ import {
 import autoTable from "jspdf-autotable";
 
 import {
-  getNozzleReadingHistory,
+  getNozzleReadings,
 } from "../../services/nozzleService";
 
 import api from "../../services/api";
@@ -61,35 +63,14 @@ const SHIFT_OPTIONS = [
   },
 ];
 
-const PAYMENT_OPTIONS = [
-  {
-    value: "",
-    label: "All Payments",
-  },
-  {
-    value: "cash",
-    label: "Cash",
-  },
-  {
-    value: "upi",
-    label: "UPI",
-  },
-  {
-    value: "card",
-    label: "Card",
-  },
-  {
-    value: "credit",
-    label: "Credit",
-  },
-];
-
 const DEFAULT_FILTERS = {
-  date: "",
+  dateFrom: "",
+  dateTo: "",
+  search: "",
+  fuelType: "",
   shift: "",
   staffId: "",
   nozzleId: "",
-  paymentMethod: "",
 };
 
 /* =====================================================
@@ -220,24 +201,6 @@ const getDateOnly = (value) => {
   );
 };
 
-const getDateValue = (value) => {
-  const date = getDateOnly(value);
-
-  if (!date) {
-    return "";
-  }
-
-  return [
-    date.getFullYear(),
-    String(
-      date.getMonth() + 1
-    ).padStart(2, "0"),
-    String(
-      date.getDate()
-    ).padStart(2, "0"),
-  ].join("-");
-};
-
 const formatDate = (value) => {
   if (!value) {
     return "-";
@@ -276,6 +239,43 @@ const formatDate = (value) => {
       year: "numeric",
     }
   );
+};
+
+const formatReadingTime = (reading) => {
+  const storedTime = String(
+    reading?.readingTime || ""
+  ).trim();
+  const timeMatch = storedTime.match(
+    /^([01]\d|2[0-3]):([0-5]\d)$/
+  );
+
+  if (timeMatch) {
+    const hour = Number(timeMatch[1]);
+    const hour12 = hour % 12 || 12;
+    const period = hour >= 12 ? "PM" : "AM";
+
+    return `${String(hour12).padStart(2, "0")}:${timeMatch[2]} ${period}`;
+  }
+
+  if (!reading?.createdAt) {
+    return "-";
+  }
+
+  const createdAt = new Date(reading.createdAt);
+
+  if (Number.isNaN(createdAt.getTime())) {
+    return "-";
+  }
+
+  return new Intl.DateTimeFormat(
+    "en-US",
+    {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    }
+  ).format(createdAt);
 };
 
 const getTodayString = () => {
@@ -345,6 +345,15 @@ const getNozzleNumber = (reading) => {
     reading?.nozzleId?.nozzleNumber ||
     reading?.nozzleId?.machineName ||
     reading?.nozzleId?.name ||
+    "-"
+  );
+};
+
+const getMachineName = (reading) => {
+  return (
+    reading?.machineName ||
+    reading?.nozzleId?.machineId?.name ||
+    reading?.nozzleId?.machineName ||
     "-"
   );
 };
@@ -446,43 +455,6 @@ const getShiftLabel = (reading) => {
       " Shift",
       ""
     );
-  }
-
-  if (!value) {
-    return "-";
-  }
-
-  return (
-    value.charAt(0).toUpperCase() +
-    value.slice(1)
-  );
-};
-
-/* =====================================================
-   PAYMENT
-===================================================== */
-
-const getPaymentValue = (reading) => {
-  return String(
-    reading?.paymentMethod ||
-      ""
-  )
-    .trim()
-    .toLowerCase();
-};
-
-const getPaymentLabel = (reading) => {
-  const value =
-    getPaymentValue(reading);
-
-  const found =
-    PAYMENT_OPTIONS.find(
-      (item) =>
-        item.value === value
-    );
-
-  if (found) {
-    return found.label;
   }
 
   if (!value) {
@@ -849,11 +821,6 @@ const ReadingHistory = () => {
   const [
     loading,
     setLoading,
-  ] = useState(true);
-
-  const [
-    refreshing,
-    setRefreshing,
   ] = useState(false);
 
   const [
@@ -888,142 +855,132 @@ const ReadingHistory = () => {
     setCustomToDate,
   ] = useState("");
 
-  const mountedRef =
-    useRef(true);
+  const [
+    pagination,
+    setPagination,
+  ] = useState({
+    page: 1,
+    limit: 50,
+    totalRecords: 0,
+    totalPages: 0,
+    hasNextPage: false,
+    hasPreviousPage: false,
+  });
 
-  const loadingRef =
+  const [
+    loadError,
+    setLoadError,
+  ] = useState("");
+
+  const [
+    refreshVersion,
+    setRefreshVersion,
+  ] = useState(0);
+
+  const [
+    selectedReading,
+    setSelectedReading,
+  ] = useState(null);
+
+  const mountedRef =
     useRef(false);
 
-  const refreshTimerRef =
-    useRef(null);
+  const requestIdRef =
+    useRef(0);
 
   /* ===================================================
      CLEANUP
   =================================================== */
 
   useEffect(() => {
-    return () => {
-      mountedRef.current =
-        false;
+    mountedRef.current = true;
 
-      if (
-        refreshTimerRef.current
-      ) {
-        window.clearTimeout(
-          refreshTimerRef.current
-        );
-      }
+    return () => {
+      mountedRef.current = false;
+      requestIdRef.current += 1;
     };
   }, []);
 
   /* ===================================================
-     LOAD COMPLETE HISTORY
-
-     THIS IS THE IMPORTANT PART.
-
-     ReadingHistory NEVER calls:
-     getNozzleReadings()
-
-     It ONLY calls:
-     getNozzleReadingHistory()
-
-     The returned complete collection is stored in
-     `readings`.
-
-     Every filter/table/PDF calculation works from
-     this same collection.
+     LOAD SERVER-PAGINATED HISTORY
   =================================================== */
 
-  const loadReadings =
-    useCallback(
-      async ({
-        silent = false,
-        manualRefresh = false,
-      } = {}) => {
+  useEffect(() => {
+    const requestId = ++requestIdRef.current;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      if (!mountedRef.current) {
+        return;
+      }
+
+      setLoading(true);
+      setLoadError("");
+
+      try {
+        const response = await getNozzleReadings({
+          ...filters,
+          page: pagination.page,
+          limit: pagination.limit,
+          signal: controller.signal,
+        });
+
         if (
-          loadingRef.current
+          !mountedRef.current ||
+          requestId !== requestIdRef.current
         ) {
           return;
         }
 
-        loadingRef.current =
-          true;
+        setReadings(normalizeListResponse(response));
 
+        const responsePagination =
+          response?.pagination ||
+          response?.data?.pagination;
+
+        if (responsePagination) {
+          setPagination((previous) => ({
+            ...previous,
+            ...responsePagination,
+          }));
+        }
+      } catch (error) {
         if (
-          manualRefresh
+          controller.signal.aborted ||
+          requestId !== requestIdRef.current ||
+          !mountedRef.current
         ) {
-          setRefreshing(true);
-        } else if (!silent) {
-          setLoading(true);
+          return;
         }
 
-        try {
-          const response =
-            await getNozzleReadingHistory();
+        const message =
+          error?.response?.data?.message ||
+          error?.message ||
+          "Unable to load nozzle reading history";
 
-          if (
-            !mountedRef.current
-          ) {
-            return;
-          }
-
-          const completeHistory =
-            normalizeListResponse(
-              response
-            );
-
-          /*
-           * IMPORTANT:
-           * Replace the entire local history.
-           *
-           * Do NOT append.
-           * Do NOT slice.
-           * Do NOT paginate.
-           */
-          setReadings(
-            Array.isArray(
-              completeHistory
-            )
-              ? completeHistory
-              : []
-          );
-        } catch (error) {
-          if (
-            !mountedRef.current
-          ) {
-            return;
-          }
-
-          console.error(
-            "LOAD COMPLETE NOZZLE READING HISTORY ERROR:",
-            error
-          );
-
-          if (!silent) {
-            toast.error(
-              error?.response?.data?.message ||
-                error?.message ||
-                "Unable to load nozzle reading history"
-            );
-          }
-
-          setReadings([]);
-        } finally {
-          loadingRef.current =
-            false;
-
-          if (
-            !mountedRef.current
-          ) {
-            return;
-          }
-
+        console.error("LOAD NOZZLE READING HISTORY ERROR:", error);
+        setLoadError(message);
+        toast.error(message);
+      } finally {
+        if (
+          mountedRef.current &&
+          requestId === requestIdRef.current
+        ) {
           setLoading(false);
-          setRefreshing(false);
         }
-      },
-      []
-    );
+      }
+    }, 100);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+      requestIdRef.current += 1;
+    };
+  }, [
+    filters,
+    pagination.page,
+    pagination.limit,
+    refreshVersion,
+  ]);
 
   /* ===================================================
      LOAD PUMP SETTINGS
@@ -1073,80 +1030,15 @@ const ReadingHistory = () => {
   =================================================== */
 
   useEffect(() => {
-    loadReadings();
-    loadPumpSettings();
-  }, [
-    loadReadings,
-    loadPumpSettings,
-  ]);
-
-  /* ===================================================
-     REFRESH ON FOCUS / VISIBILITY
-  =================================================== */
-
-  useEffect(() => {
-    const refresh = () => {
-      if (
-        document.visibilityState ===
-        "hidden"
-      ) {
-        return;
-      }
-
-      if (
-        refreshTimerRef.current
-      ) {
-        window.clearTimeout(
-          refreshTimerRef.current
-        );
-      }
-
-      refreshTimerRef.current =
-        window.setTimeout(
-          () => {
-            if (
-              mountedRef.current
-            ) {
-              loadReadings({
-                silent: true,
-              });
-            }
-          },
-          250
-        );
-    };
-
-    window.addEventListener(
-      "focus",
-      refresh
-    );
-
-    document.addEventListener(
-      "visibilitychange",
-      refresh
-    );
+    const timer = window.setTimeout(() => {
+      loadPumpSettings();
+    }, 0);
 
     return () => {
-      window.removeEventListener(
-        "focus",
-        refresh
-      );
-
-      document.removeEventListener(
-        "visibilitychange",
-        refresh
-      );
-
-      if (
-        refreshTimerRef.current
-      ) {
-        window.clearTimeout(
-          refreshTimerRef.current
-        );
-      }
+      window.clearTimeout(timer);
     };
   }, [
-    loadReadings,
+    loadPumpSettings,
   ]);
 
   /* ===================================================
@@ -1155,12 +1047,8 @@ const ReadingHistory = () => {
 
   const handleRefresh =
     useCallback(() => {
-      loadReadings({
-        manualRefresh: true,
-      });
-    }, [
-      loadReadings,
-    ]);
+      setRefreshVersion((previous) => previous + 1);
+    }, []);
 
   /* ===================================================
      NOZZLE OPTIONS
@@ -1314,6 +1202,11 @@ const ReadingHistory = () => {
             [name]: value,
           })
         );
+
+        setPagination((previous) => ({
+          ...previous,
+          page: 1,
+        }));
       },
       []
     );
@@ -1327,99 +1220,20 @@ const ReadingHistory = () => {
       setFilters({
         ...DEFAULT_FILTERS,
       });
+      setPagination((previous) => ({
+        ...previous,
+        page: 1,
+      }));
     }, []);
 
   /* ===================================================
-     CLIENT-SIDE FILTERING
-
-     NEVER CALL API HERE.
-
-     This works against the COMPLETE `readings`
-     collection loaded above.
+     SERVER-FILTERED PAGE
   =================================================== */
 
   const filteredReadings =
     useMemo(() => {
-      return readings.filter(
-        (reading) => {
-          const readingDate =
-            getDateValue(
-              getReadingDate(
-                reading
-              )
-            );
-
-          const shift =
-            getShiftValue(
-              reading
-            );
-
-          const payment =
-            getPaymentValue(
-              reading
-            );
-
-          const nozzleId =
-            String(
-              getNozzleId(
-                reading
-              ) || ""
-            );
-
-          const staffId =
-            String(
-              getStaffId(
-                reading
-              ) || ""
-            );
-
-          if (
-            filters.date &&
-            readingDate !==
-              filters.date
-          ) {
-            return false;
-          }
-
-          if (
-            filters.shift &&
-            shift !==
-              filters.shift
-          ) {
-            return false;
-          }
-
-          if (
-            filters.staffId &&
-            staffId !==
-              filters.staffId
-          ) {
-            return false;
-          }
-
-          if (
-            filters.nozzleId &&
-            nozzleId !==
-              filters.nozzleId
-          ) {
-            return false;
-          }
-
-          if (
-            filters.paymentMethod &&
-            payment !==
-              filters.paymentMethod
-          ) {
-            return false;
-          }
-
-          return true;
-        }
-      );
-    }, [
-      readings,
-      filters,
-    ]);
+      return readings;
+    }, [readings]);
 
   /* ===================================================
      TOTALS
@@ -1510,6 +1324,53 @@ const ReadingHistory = () => {
     }, [
       filteredReadings,
     ]);
+
+  const machineSummaries =
+    useMemo(() => {
+      const summaries = new Map();
+
+      filteredReadings.forEach((reading) => {
+        const nozzleId = String(
+          getNozzleId(reading) || ""
+        );
+        const machineName =
+          reading?.machineName ||
+          reading?.nozzleName ||
+          reading?.nozzleId?.machineName ||
+          reading?.nozzleId?.name ||
+          "";
+        const key = machineName || nozzleId || getNozzleNumber(reading);
+
+        if (!summaries.has(key)) {
+          summaries.set(key, {
+            key,
+            machineName:
+              machineName ||
+              `Nozzle ${getNozzleNumber(reading)}`,
+            msSales: 0,
+            hsSales: 0,
+            totalSales: 0,
+          });
+        }
+
+        const summary = summaries.get(key);
+        const amount = toNumber(reading?.totalAmount);
+        const fuelType = getFuelType(reading);
+
+        if (fuelType === "Petrol") {
+          summary.msSales += amount;
+        } else if (fuelType === "Diesel") {
+          summary.hsSales += amount;
+        }
+
+        summary.totalSales += amount;
+      });
+
+      return Array.from(summaries.values()).sort(
+        (left, right) =>
+          left.machineName.localeCompare(right.machineName)
+      );
+    }, [filteredReadings]);
 
   /* ===================================================
      PDF DATE FILTER
@@ -2222,16 +2083,16 @@ const ReadingHistory = () => {
                 reading?.closingReading
               ),
 
+              formatNumber(
+                reading?.testLitres ?? 0
+              ),
+
               `${formatNumber(
                 reading?.litresSold
               )} L`,
 
               formatPdfMoney(
                 reading?.totalAmount
-              ),
-
-              getPaymentLabel(
-                reading
               ),
 
               getCreatedBy(
@@ -2294,12 +2155,12 @@ const ReadingHistory = () => {
                 "Nozzle",
                 "Fuel",
                 "Shift",
-                "Staff",
+                "Employee Name",
                 "Opening",
                 "Closing",
-                "Litres Sold",
+                "Test (L)",
+                "Net Litres Sold",
                 "Amount",
-                "Payment",
                 "Added By",
               ],
             ],
@@ -2779,21 +2640,18 @@ const ReadingHistory = () => {
             onClick={
               handleRefresh
             }
-            disabled={
-              loading ||
-              refreshing
-            }
+            disabled={loading}
           >
             <RefreshCw
               size={17}
               className={
-                refreshing
+                loading
                   ? "animate-spin"
                   : ""
               }
             />
 
-            {refreshing
+            {loading
               ? "Refreshing..."
               : "Refresh"}
           </button>
@@ -3229,9 +3087,7 @@ const ReadingHistory = () => {
             </h2>
 
             <p>
-              Filter loaded readings
-              by date, shift, staff,
-              nozzle and payment.
+              Search by machine or nozzle, then filter by date range, fuel type, shift, or staff.
             </p>
           </div>
 
@@ -3263,21 +3119,65 @@ const ReadingHistory = () => {
         >
 
           <div className="form-group">
-            <label htmlFor="reading-filter-date">
-              Date
+            <label htmlFor="reading-filter-search">
+              Machine or Nozzle
             </label>
 
             <input
-              id="reading-filter-date"
-              type="date"
-              name="date"
-              value={
-                filters.date
-              }
-              onChange={
-                handleFilterChange
-              }
+              id="reading-filter-search"
+              type="search"
+              name="search"
+              value={filters.search}
+              placeholder="Search machine/nozzle"
+              onChange={handleFilterChange}
             />
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="reading-filter-date-from">
+              From Date
+            </label>
+
+            <input
+              id="reading-filter-date-from"
+              type="date"
+              name="dateFrom"
+              value={filters.dateFrom}
+              max={filters.dateTo || undefined}
+              onChange={handleFilterChange}
+            />
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="reading-filter-date-to">
+              To Date
+            </label>
+
+            <input
+              id="reading-filter-date-to"
+              type="date"
+              name="dateTo"
+              value={filters.dateTo}
+              min={filters.dateFrom || undefined}
+              onChange={handleFilterChange}
+            />
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="reading-filter-fuel">
+              Fuel Type
+            </label>
+
+            <select
+              id="reading-filter-fuel"
+              name="fuelType"
+              value={filters.fuelType}
+              onChange={handleFilterChange}
+            >
+              <option value="">All Fuel Types</option>
+              <option value="petrol">MS (Petrol)</option>
+              <option value="diesel">HS (Diesel)</option>
+            </select>
           </div>
 
           <div className="form-group">
@@ -3390,40 +3290,6 @@ const ReadingHistory = () => {
             </select>
           </div>
 
-          <div className="form-group">
-            <label htmlFor="reading-filter-payment">
-              Payment
-            </label>
-
-            <select
-              id="reading-filter-payment"
-              name="paymentMethod"
-              value={
-                filters.paymentMethod
-              }
-              onChange={
-                handleFilterChange
-              }
-            >
-              {PAYMENT_OPTIONS.map(
-                (option) => (
-                  <option
-                    key={
-                      option.value
-                    }
-                    value={
-                      option.value
-                    }
-                  >
-                    {
-                      option.label
-                    }
-                  </option>
-                )
-              )}
-            </select>
-          </div>
-
         </div>
 
       </div>
@@ -3477,7 +3343,7 @@ const ReadingHistory = () => {
 
           <div>
             <h4>
-              Total Sales
+              Page Sales
             </h4>
 
             <h2>
@@ -3499,14 +3365,52 @@ const ReadingHistory = () => {
             </h4>
 
             <h2>
-              {
-                filteredReadings.length
-              }
+              {pagination.totalRecords}
             </h2>
           </div>
         </div>
 
       </div>
+
+      {/* MACHINE-WISE FUEL SALES SUMMARY */}
+
+      {machineSummaries.length > 0 && (
+        <div className="content-panel">
+          <div className="content-panel-header">
+            <div>
+              <h2>Machine-wise Summary</h2>
+              <p>
+                Fuel-wise sales totals on this page of filtered readings.
+              </p>
+            </div>
+          </div>
+
+          <div className="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>Machine</th>
+                  <th>MS Sales Amount</th>
+                  <th>HS Sales Amount</th>
+                  <th>Total Machine Sales</th>
+                </tr>
+              </thead>
+              <tbody>
+                {machineSummaries.map((summary) => {
+                  return (
+                    <tr key={summary.key}>
+                      <td><strong>{summary.machineName}</strong></td>
+                      <td>{formatCurrency(summary.msSales)}</td>
+                      <td>{formatCurrency(summary.hsSales)}</td>
+                      <td><strong>{formatCurrency(summary.totalSales)}</strong></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* TABLE */}
 
@@ -3520,13 +3424,11 @@ const ReadingHistory = () => {
             </h2>
 
             <p>
-              Nozzle meter readings,
-              shifts, staff and fuel
-              sales.
+              Nozzle readings matching the current filters.
             </p>
           </div>
 
-          {readings.length > 0 && (
+          {pagination.totalRecords > 0 && (
             <div
               style={{
                 fontSize:
@@ -3536,135 +3438,21 @@ const ReadingHistory = () => {
               }}
             >
               Showing{" "}
+              <strong>{((pagination.page - 1) * pagination.limit) + 1}</strong>
+              {"–"}
               <strong>
-                {
-                  filteredReadings.length
-                }
+                {Math.min(
+                  pagination.page * pagination.limit,
+                  pagination.totalRecords
+                )}
               </strong>{" "}
-              of{" "}
-              <strong>
-                {
-                  readings.length
-                }
-              </strong>{" "}
-              readings
+              of <strong>{pagination.totalRecords}</strong> readings
             </div>
           )}
 
         </div>
 
-        {loading ? (
-
-          <div
-            style={{
-              padding:
-                "40px",
-              textAlign:
-                "center",
-            }}
-          >
-            <RefreshCw
-              size={30}
-              className="animate-spin"
-            />
-
-            <p
-              style={{
-                marginTop:
-                  "12px",
-              }}
-            >
-              Loading reading
-              history...
-            </p>
-          </div>
-
-        ) : readings.length === 0 ? (
-
-          <div
-            style={{
-              padding:
-                "50px 20px",
-              textAlign:
-                "center",
-            }}
-          >
-            <Gauge size={40} />
-
-            <h3
-              style={{
-                marginTop:
-                  "15px",
-              }}
-            >
-              No Reading Records
-            </h3>
-
-            <p>
-              No nozzle meter
-              reading has been
-              recorded yet.
-            </p>
-
-            <NavLink
-              to="/nozzle/readings/add"
-              className="primary-button"
-              style={{
-                marginTop:
-                  "15px",
-                display:
-                  "inline-flex",
-              }}
-            >
-              <Plus size={17} />
-              Add First Reading
-            </NavLink>
-          </div>
-
-        ) : filteredReadings.length === 0 ? (
-
-          <div
-            style={{
-              padding:
-                "50px 20px",
-              textAlign:
-                "center",
-            }}
-          >
-            <Gauge size={40} />
-
-            <h3
-              style={{
-                marginTop:
-                  "15px",
-              }}
-            >
-              No Matching Readings
-            </h3>
-
-            <p>
-              No readings match
-              the selected filters.
-            </p>
-
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={
-                clearFilters
-              }
-              style={{
-                marginTop:
-                  "15px",
-              }}
-            >
-              Clear Filters
-            </button>
-          </div>
-
-        ) : (
-
-          <div className="table-container">
+        <div className="table-container">
 
             <table>
 
@@ -3672,23 +3460,73 @@ const ReadingHistory = () => {
                 <tr>
                   <th>#</th>
                   <th>Date</th>
-                  <th>Nozzle</th>
-                  <th>Fuel</th>
+                  <th>Time (IST)</th>
+                  <th>Machine Name</th>
+                  <th>Nozzle Number</th>
+                  <th>Fuel Type</th>
                   <th>Shift</th>
-                  <th>Staff</th>
+                  <th>Employee Name</th>
                   <th>Opening</th>
                   <th>Closing</th>
-                  <th>Litres Sold</th>
-                  <th>Amount</th>
-                  <th>Payment</th>
-                  <th>Added By</th>
+                  <th>Test (L)</th>
+                  <th>Net Litres Sold</th>
+                  <th>Fuel Rate</th>
+                  <th>Sales Amount</th>
+                  <th>Recorded By</th>
                   <th>Note</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
 
               <tbody>
 
-                {filteredReadings.map(
+                {loading ? (
+                  <tr>
+                    <td colSpan="17" className="empty-table">
+                      <RefreshCw
+                        size={16}
+                        className="animate-spin"
+                        style={{ verticalAlign: "middle", marginRight: "8px" }}
+                      />
+                      Loading reading history...
+                    </td>
+                  </tr>
+                ) : loadError ? (
+                  <tr>
+                    <td colSpan="17" className="empty-table" role="alert">
+                      {loadError}{" "}
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={handleRefresh}
+                      >
+                        Retry
+                      </button>
+                    </td>
+                  </tr>
+                ) : pagination.totalRecords === 0 ? (
+                  <tr>
+                    <td colSpan="17" className="empty-table">
+                      No nozzle meter readings have been recorded.{" "}
+                      <NavLink to="/nozzle/readings/add">
+                        Add a reading
+                      </NavLink>
+                    </td>
+                  </tr>
+                ) : filteredReadings.length === 0 ? (
+                  <tr>
+                    <td colSpan="17" className="empty-table">
+                      No readings match the selected filters.{" "}
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={clearFilters}
+                      >
+                        Clear Filters
+                      </button>
+                    </td>
+                  </tr>
+                ) : filteredReadings.map(
                   (
                     reading,
                     index
@@ -3702,7 +3540,7 @@ const ReadingHistory = () => {
                     >
 
                       <td>
-                        {index + 1}
+                        {((pagination.page - 1) * pagination.limit) + index + 1}
                       </td>
 
                       <td>
@@ -3711,6 +3549,14 @@ const ReadingHistory = () => {
                             reading
                           )
                         )}
+                      </td>
+
+                      <td>
+                        {formatReadingTime(reading)}
+                      </td>
+
+                      <td>
+                        <strong>{getMachineName(reading)}</strong>
                       </td>
 
                       <td>
@@ -3735,9 +3581,11 @@ const ReadingHistory = () => {
                           }`}
                         >
                           {
-                            getFuelType(
-                              reading
-                            )
+                            getFuelType(reading) === "Petrol"
+                              ? "MS (Petrol)"
+                              : getFuelType(reading) === "Diesel"
+                                ? "HS (Diesel)"
+                                : "-"
                           }
                         </span>
                       </td>
@@ -3794,6 +3642,13 @@ const ReadingHistory = () => {
                       </td>
 
                       <td>
+                        {formatNumber(
+                          reading?.testLitres ?? 0
+                        )}{" "}
+                        L
+                      </td>
+
+                      <td>
                         <strong>
                           {formatNumber(
                             reading?.litresSold
@@ -3803,19 +3658,15 @@ const ReadingHistory = () => {
                       </td>
 
                       <td>
+                        {formatCurrency(reading?.pricePerLitre)}
+                      </td>
+
+                      <td>
                         <strong>
                           {formatCurrency(
                             reading?.totalAmount
                           )}
                         </strong>
-                      </td>
-
-                      <td>
-                        {
-                          getPaymentLabel(
-                            reading
-                          )
-                        }
                       </td>
 
                       <td>
@@ -3833,6 +3684,32 @@ const ReadingHistory = () => {
                         }
                       </td>
 
+                      <td>
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="action-view"
+                            onClick={() => setSelectedReading(reading)}
+                            aria-label="View reading details"
+                            title="View details"
+                          >
+                            <Eye size={16} />
+                          </button>
+                          {(reading?._id || reading?.id) && (
+                            <NavLink
+                              className="action-edit"
+                              to={`/nozzle/readings/add?edit=${encodeURIComponent(
+                                reading?._id || reading?.id
+                              )}`}
+                              aria-label="Edit reading"
+                              title="Edit reading"
+                            >
+                              <Pencil size={16} />
+                            </NavLink>
+                          )}
+                        </div>
+                      </td>
+
                     </tr>
                   )
                 )}
@@ -3843,9 +3720,134 @@ const ReadingHistory = () => {
 
           </div>
 
+        {!loading && !loadError && pagination.totalPages > 1 && (
+          <div
+            className="table-toolbar"
+            style={{
+              gap: "16px",
+              flexWrap: "wrap",
+            }}
+          >
+            <label>
+              Rows per page{" "}
+              <select
+                value={pagination.limit}
+                onChange={(event) => {
+                  setPagination((previous) => ({
+                    ...previous,
+                    page: 1,
+                    limit: Number(event.target.value),
+                  }));
+                }}
+              >
+                {[25, 50, 100].map((limit) => (
+                  <option key={limit} value={limit}>
+                    {limit}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={!pagination.hasPreviousPage || loading}
+                onClick={() =>
+                  setPagination((previous) => ({
+                    ...previous,
+                    page: previous.page - 1,
+                  }))
+                }
+              >
+                Previous
+              </button>
+              <span>
+                Page {pagination.page} of {pagination.totalPages}
+              </span>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={!pagination.hasNextPage || loading}
+                onClick={() =>
+                  setPagination((previous) => ({
+                    ...previous,
+                    page: previous.page + 1,
+                  }))
+                }
+              >
+                Next
+              </button>
+            </div>
+          </div>
         )}
 
       </div>
+
+      {selectedReading && (
+        <div
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setSelectedReading(null);
+            }
+          }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 1000,
+            display: "grid",
+            placeItems: "center",
+            padding: "20px",
+            background: "rgba(15, 23, 42, 0.55)",
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reading-details-title"
+            className="content-panel"
+            style={{
+              width: "min(620px, 100%)",
+              maxHeight: "90vh",
+              overflowY: "auto",
+              padding: "20px",
+            }}
+          >
+            <div className="content-panel-header">
+              <h2 id="reading-details-title">Reading Details</h2>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setSelectedReading(null)}
+              >
+                Close
+              </button>
+            </div>
+            <dl className="reading-details-grid">
+              {[
+                ["Date", formatDate(getReadingDate(selectedReading))],
+                ["Time (IST)", formatReadingTime(selectedReading)],
+                ["Machine", getMachineName(selectedReading)],
+                ["Nozzle", getNozzleNumber(selectedReading)],
+                ["Fuel Type", getFuelType(selectedReading)],
+                ["Opening Reading", `${formatNumber(selectedReading.openingReading)} L`],
+                ["Closing Reading", `${formatNumber(selectedReading.closingReading)} L`],
+                ["Test Litres", `${formatNumber(selectedReading.testLitres ?? 0)} L`],
+                ["Net Selling Litres", `${formatNumber(selectedReading.litresSold)} L`],
+                ["Fuel Rate", formatCurrency(selectedReading.pricePerLitre)],
+                ["Sales Amount", formatCurrency(selectedReading.totalAmount)],
+                ["Recorded By", getCreatedBy(selectedReading)],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value || "-"}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        </div>
+      )}
 
     </div>
   );

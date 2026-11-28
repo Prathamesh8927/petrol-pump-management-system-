@@ -1,884 +1,381 @@
 import {
+  useCallback,
   useEffect,
   useState,
 } from "react";
-
 import toast from "react-hot-toast";
+import { Plus, Save, X } from "lucide-react";
 
 import {
-  Plus,
-  Pencil,
-  Trash2,
-  X,
-  RefreshCw,
-} from "lucide-react";
-
-import {
-  getNozzles,
   addNozzle,
+  getNozzles,
   updateNozzle,
-  deleteNozzle,
 } from "../../services/nozzleService";
 
+const readNozzles = (response) =>
+  Array.isArray(response?.nozzles) ? response.nozzles : [];
+
 const NozzleList = () => {
-  const [
-    nozzles,
-    setNozzles,
-  ] = useState([]);
+  const [nozzles, setNozzles] = useState([]);
+  const [machineName, setMachineName] = useState("");
+  const [nozzleFuelType, setNozzleFuelType] = useState("petrol");
+  const [showMachineDialog, setShowMachineDialog] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [updatingNozzleId, setUpdatingNozzleId] = useState("");
 
-  const [
-    loading,
-    setLoading,
-  ] = useState(true);
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await getNozzles();
+      setNozzles(readNozzles(response));
+    } catch (error) {
+      console.error("LOAD NOZZLE MANAGEMENT ERROR:", error);
+      toast.error(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to load nozzles."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  const [
-    saving,
-    setSaving,
-  ] = useState(false);
+  useEffect(() => {
+    let active = true;
 
-  const [
-    showForm,
-    setShowForm,
-  ] = useState(false);
-
-  const [
-    editingNozzle,
-    setEditingNozzle,
-  ] = useState(null);
-
-  const [
-    form,
-    setForm,
-  ] = useState({
-    nozzleNumber: "",
-    fuelType: "petrol",
-    machineName: "",
-    openingReading: "",
-    active: true,
-  });
-
-  /* =====================================================
-     LOAD
-  ===================================================== */
-
-  const loadNozzles =
-    async () => {
+    const loadInitialNozzles = async () => {
       try {
-        setLoading(true);
-
-        const data =
-          await getNozzles();
-
-        setNozzles(
-          Array.isArray(data)
-            ? data
-            : data?.nozzles ||
-              data?.data ||
-              []
-        );
+        const response = await getNozzles();
+        if (active) {
+          setNozzles(readNozzles(response));
+        }
       } catch (error) {
-        console.error(
-          "LOAD NOZZLES ERROR:",
-          error
-        );
-
-        toast.error(
-          error.response?.data
-            ?.message ||
-            "Unable to load nozzles"
-        );
+        if (active) {
+          console.error("LOAD NOZZLE MANAGEMENT ERROR:", error);
+          toast.error(
+            error?.response?.data?.message ||
+              error?.message ||
+              "Unable to load nozzles."
+          );
+        }
       } finally {
-        setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
     };
 
-  useEffect(() => {
-    loadNozzles();
+    loadInitialNozzles();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  /* =====================================================
-     RESET
-  ===================================================== */
-
-  const resetForm = () => {
-    setForm({
-      nozzleNumber: "",
-      fuelType: "petrol",
-      machineName: "",
-      openingReading: "",
-      active: true,
-    });
-
-    setEditingNozzle(null);
-    setShowForm(false);
-  };
-
-  /* =====================================================
-     ADD
-  ===================================================== */
-
-  const openAdd = () => {
-    setEditingNozzle(null);
-
-    setForm({
-      nozzleNumber: "",
-      fuelType: "petrol",
-      machineName: "",
-      openingReading: "",
-      active: true,
-    });
-
-    setShowForm(true);
-  };
-
-  /* =====================================================
-     EDIT
-  ===================================================== */
-
-  const openEdit = (
-    nozzle
-  ) => {
-    if (!nozzle?._id) {
-      toast.error(
-        "Nozzle ID is missing"
-      );
-
+  const handleSaveMachineAndNozzles = async (event) => {
+    event.preventDefault();
+    const name = machineName.trim().replace(/\s+/g, " ");
+    if (!name) {
+      toast.error("Machine name is required.");
+      return;
+    }
+    if (name.length > 100) {
+      toast.error("Machine name cannot exceed 100 characters.");
+      return;
+    }
+    if (!["petrol", "diesel"].includes(nozzleFuelType)) {
+      toast.error("Select MS (Petrol) or HS (Diesel).");
       return;
     }
 
-    setEditingNozzle(
-      nozzle
-    );
+    try {
+      setSaving(true);
+      const response = await addNozzle({
+        machineName: name,
+        fuelType: nozzleFuelType,
+      });
+      const savedNozzle = response?.nozzle;
+      if (savedNozzle?._id) {
+        setNozzles((current) =>
+          current.some(
+            (nozzle) => String(nozzle._id) === String(savedNozzle._id)
+          )
+            ? current
+            : [...current, savedNozzle]
+        );
+      }
 
-    setForm({
-      nozzleNumber:
-        nozzle.nozzleNumber ||
-        "",
-
-      fuelType:
-        String(
-          nozzle.fuelType ||
-            "petrol"
-        ).toLowerCase(),
-
-      machineName:
-        nozzle.machineName ||
-        "",
-
-      openingReading:
-        String(
-          nozzle.currentReading ??
-            0
-        ),
-
-      active:
-        nozzle.active !==
-        false,
-    });
-
-    setShowForm(true);
+      toast.success(`Nozzle added to ${name}.`);
+      setMachineName("");
+      setNozzleFuelType("petrol");
+      setShowMachineDialog(false);
+      await loadData();
+    } catch (error) {
+      const message =
+        error?.response?.data?.message ||
+        error?.message ||
+        "Unable to save machine and nozzles.";
+      toast.error(message);
+    } finally {
+      setSaving(false);
+    }
   };
 
-  /* =====================================================
-     CHANGE
-  ===================================================== */
+  const handleToggleNozzleStatus = async (nozzle) => {
+    if (!nozzle?._id || updatingNozzleId) {
+      return;
+    }
 
-  const handleChange =
-    (event) => {
-      const {
-        name,
-        value,
-      } = event.target;
+    const currentStatus =
+      String(nozzle.status || "active").toLowerCase();
+    const nextStatus =
+      currentStatus === "inactive" ? "active" : "inactive";
 
-      setForm(
-        (previous) => ({
-          ...previous,
+    try {
+      setUpdatingNozzleId(String(nozzle._id));
+      const response = await updateNozzle(nozzle._id, {
+        status: nextStatus,
+      });
+      const updatedNozzle = response?.nozzle;
 
-          [name]:
-            value,
-        })
+      setNozzles((current) =>
+        current.map((item) =>
+          String(item._id) === String(nozzle._id)
+            ? { ...item, ...(updatedNozzle || {}), status: nextStatus }
+            : item
+        )
       );
-    };
+      toast.success(
+        `Nozzle ${nozzle.nozzleNumber} is now ${nextStatus}.`
+      );
+    } catch (error) {
+      console.error("UPDATE NOZZLE STATUS ERROR:", error);
+      toast.error(
+        error?.response?.data?.message ||
+          error?.message ||
+          "Unable to update nozzle status."
+      );
+    } finally {
+      setUpdatingNozzleId("");
+    }
+  };
 
-  /* =====================================================
-     SAVE
-  ===================================================== */
+  const sortedNozzles = [...nozzles].sort((left, right) => {
+    const leftInactive =
+      String(left.status || "active").toLowerCase() === "inactive";
+    const rightInactive =
+      String(right.status || "active").toLowerCase() === "inactive";
 
-  const handleSubmit =
-    async (event) => {
-      event.preventDefault();
-
-      if (
-        !form.nozzleNumber.trim()
-      ) {
-        toast.error(
-          "Nozzle number is required"
-        );
-
-        return;
-      }
-
-      try {
-        setSaving(true);
-
-        if (
-          editingNozzle
-        ) {
-          /* ============================================
-             UPDATE EXISTING NOZZLE
-
-             Do NOT send:
-             fuelType
-             currentReading
-
-             Reading should only change through
-             nozzle reading entry.
-          ============================================ */
-
-          await updateNozzle(
-            editingNozzle._id,
-            {
-              nozzleNumber:
-                form.nozzleNumber.trim(),
-
-              machineName:
-                form.machineName.trim(),
-
-              active:
-                Boolean(
-                  form.active
-                ),
-            }
-          );
-
-          toast.success(
-            "Nozzle updated successfully"
-          );
-        } else {
-          /* ============================================
-             ADD NEW NOZZLE
-          ============================================ */
-
-          const openingReading =
-            Number(
-              form.openingReading ||
-                0
-            );
-
-          if (
-            !Number.isFinite(
-              openingReading
-            ) ||
-            openingReading < 0
-          ) {
-            toast.error(
-              "Enter a valid opening reading"
-            );
-
-            return;
-          }
-
-          await addNozzle({
-            nozzleNumber:
-              form.nozzleNumber.trim(),
-
-            fuelType:
-              form.fuelType,
-
-            machineName:
-              form.machineName.trim(),
-
-            openingReading,
-          });
-
-          toast.success(
-            "Nozzle added successfully"
-          );
-        }
-
-        resetForm();
-
-        await loadNozzles();
-      } catch (error) {
-        console.error(
-          "SAVE NOZZLE ERROR:",
-          error
-        );
-
-        toast.error(
-          error.response?.data
-            ?.message ||
-            error.message ||
-            "Unable to save nozzle"
-        );
-      } finally {
-        setSaving(false);
-      }
-    };
-
-  /* =====================================================
-     DELETE
-  ===================================================== */
-
-  const handleDelete =
-    async (
-      nozzle
-    ) => {
-      if (!nozzle?._id) {
-        toast.error(
-          "Nozzle ID is missing"
-        );
-
-        return;
-      }
-
-      const confirmed =
-        window.confirm(
-          `Delete nozzle ${nozzle.nozzleNumber}?`
-        );
-
-      if (!confirmed) {
-        return;
-      }
-
-      try {
-        await deleteNozzle(
-          nozzle._id
-        );
-
-        toast.success(
-          "Nozzle deleted successfully"
-        );
-
-        await loadNozzles();
-      } catch (error) {
-        console.error(
-          "DELETE NOZZLE ERROR:",
-          error
-        );
-
-        toast.error(
-          error.response?.data
-            ?.message ||
-            "Unable to delete nozzle"
-        );
-      }
-    };
+    return Number(leftInactive) - Number(rightInactive);
+  });
 
   return (
     <div className="page-container">
-
       <div className="page-header">
-
         <div>
-
-          <h1>
-            Nozzles
-          </h1>
-
-          <p>
-            Manage dispensing nozzles
-            and their opening readings.
-          </p>
-
+          <h1>All Nozzles</h1>
+          <p>View configured machines and their dispensing nozzles.</p>
         </div>
-
-        <div
-          style={{
-            display: "flex",
-            gap: "10px",
+        <button
+          type="button"
+          className="primary-button"
+          onClick={() => {
+            setMachineName("");
+            setNozzleFuelType("petrol");
+            setShowMachineDialog(true);
           }}
+          disabled={saving}
         >
-
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={
-              loadNozzles
-            }
-          >
-            <RefreshCw
-              size={17}
-            />
-
-            Refresh
-          </button>
-
-          <button
-            type="button"
-            className="primary-button"
-            onClick={
-              openAdd
-            }
-          >
-            <Plus
-              size={17}
-            />
-
-            Add Nozzle
-          </button>
-
-        </div>
-
+          <Plus size={17} />
+          Add Machine
+        </button>
       </div>
 
       <div className="content-panel">
+        <div className="content-panel-header">
+          <div>
+            <h2>Nozzles</h2>
+            <p>Saved nozzles and their machine/fuel assignments.</p>
+          </div>
+          <span>
+            {nozzles.length} nozzle{nozzles.length === 1 ? "" : "s"}
+          </span>
+        </div>
 
         <div className="table-container">
-
           <table>
-
             <thead>
-
               <tr>
-                <th>#</th>
-                <th>Nozzle</th>
                 <th>Machine</th>
-                <th>Fuel</th>
+                <th>Nozzle Number</th>
+                <th>Fuel Type</th>
                 <th>Current Reading</th>
                 <th>Status</th>
-                <th>Action</th>
               </tr>
-
             </thead>
-
             <tbody>
-
               {loading ? (
-
                 <tr>
-                  <td
-                    colSpan="7"
-                    className="empty-table"
-                  >
+                  <td colSpan="5" className="empty-table">
                     Loading nozzles...
                   </td>
                 </tr>
-
-              ) : nozzles.length ===
-                0 ? (
-
+              ) : sortedNozzles.length === 0 ? (
                 <tr>
-                  <td
-                    colSpan="7"
-                    className="empty-table"
-                  >
+                  <td colSpan="5" className="empty-table">
                     No nozzles found.
                   </td>
                 </tr>
-
               ) : (
+                sortedNozzles.map((nozzle) => (
+                  <tr key={nozzle._id}>
+                    <td>{nozzle.machineName || nozzle.name || "—"}</td>
+                    <td>
+                      <strong>{nozzle.nozzleNumber}</strong>
+                    </td>
+                    <td>
+                      {String(nozzle.fuelType).toLowerCase() === "diesel"
+                        ? "HS (Diesel)"
+                        : "MS (Petrol)"}
+                    </td>
+                    <td>
+                      {Number(nozzle.currentReading || 0).toLocaleString(
+                        "en-IN",
+                        {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        }
+                      )}
+                    </td>
+                    <td>
+                      {(() => {
+                        const inactive =
+                          String(nozzle.status || "active").toLowerCase() ===
+                          "inactive";
+                        const updating =
+                          updatingNozzleId === String(nozzle._id);
 
-                nozzles.map(
-                  (
-                    nozzle,
-                    index
-                  ) => (
-
-                    <tr
-                      key={
-                        nozzle._id
-                      }
-                    >
-
-                      <td>
-                        {index + 1}
-                      </td>
-
-                      <td>
-                        <strong>
-                          {
-                            nozzle.nozzleNumber
-                          }
-                        </strong>
-                      </td>
-
-                      <td>
-                        {nozzle.machineName ||
-                          "-"}
-                      </td>
-
-                      <td>
-                        {String(
-                          nozzle.fuelType ||
-                            ""
-                        ).toLowerCase() ===
-                        "petrol"
-                          ? "Petrol"
-                          : "Diesel"}
-                      </td>
-
-                      <td>
-                        {Number(
-                          nozzle.currentReading ||
-                            0
-                        ).toLocaleString(
-                          "en-IN",
-                          {
-                            minimumFractionDigits:
-                              2,
-
-                            maximumFractionDigits:
-                              2,
-                          }
-                        )}
-                      </td>
-
-                      <td>
-                        {nozzle.active ===
-                        false
-                          ? "Inactive"
-                          : "Active"}
-                      </td>
-
-                      <td>
-
-                        <div className="row-actions">
-
+                        return (
                           <button
                             type="button"
-                            className="action-edit"
-                            title="Edit Nozzle"
+                            className={`status-badge nozzle-status-toggle ${
+                              inactive ? "inactive" : "active"
+                            }`}
                             onClick={() =>
-                              openEdit(
-                                nozzle
-                              )
+                              handleToggleNozzleStatus(nozzle)
                             }
+                            disabled={Boolean(updatingNozzleId) || saving}
+                            aria-label={`${inactive ? "Activate" : "Deactivate"} nozzle ${nozzle.nozzleNumber}`}
+                            title={`${inactive ? "Activate" : "Deactivate"} this nozzle`}
                           >
-                            <Pencil
-                              size={16}
-                            />
+                            {updating
+                              ? "Updating..."
+                              : inactive
+                                ? "Inactive"
+                                : "Active"}
                           </button>
-
-                          <button
-                            type="button"
-                            className="action-delete"
-                            title="Delete Nozzle"
-                            onClick={() =>
-                              handleDelete(
-                                nozzle
-                              )
-                            }
-                          >
-                            <Trash2
-                              size={16}
-                            />
-                          </button>
-
-                        </div>
-
-                      </td>
-
-                    </tr>
-
-                  )
-                )
-
+                        );
+                      })()}
+                    </td>
+                  </tr>
+                ))
               )}
-
             </tbody>
-
           </table>
-
         </div>
-
       </div>
 
-      {/* =================================================
-          ADD / EDIT MODAL
-      ================================================= */}
-
-      {showForm && (
-
+      {showMachineDialog && (
         <div
           className="modal-backdrop"
+          role="presentation"
           onMouseDown={(event) => {
-            if (
-              event.target ===
-              event.currentTarget
-            ) {
-              resetForm();
+            if (event.target === event.currentTarget && !saving) {
+              setShowMachineDialog(false);
             }
           }}
         >
-
-          <div className="stock-edit-modal">
-
+          <section
+            className="stock-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-machine-title"
+          >
             <div className="stock-edit-modal-header">
-
               <div>
-
-                <h2>
-                  {editingNozzle
-                    ? "Edit Nozzle"
-                    : "Add Nozzle"}
-                </h2>
-
+                <h2 id="add-machine-title">Add New Nozzle</h2>
                 <p>
-                  {editingNozzle
-                    ? "Update nozzle information."
-                    : "Add a dispensing nozzle."}
+                  A matching machine name reuses its existing machine.
                 </p>
-
               </div>
-
               <button
                 type="button"
                 className="modal-close-button"
-                onClick={
-                  resetForm
-                }
+                aria-label="Close Add Machine"
+                onClick={() => setShowMachineDialog(false)}
+                disabled={saving}
               >
                 <X size={20} />
               </button>
-
             </div>
-
             <form
-              onSubmit={
-                handleSubmit
-              }
+              className="clean-form"
+              onSubmit={handleSaveMachineAndNozzles}
             >
-
-              {/* NOZZLE NUMBER */}
-
               <div className="form-group">
-
-                <label>
-                  Nozzle Number *
-                </label>
-
+                <label htmlFor="new-machine-name">Machine Name *</label>
                 <input
-                  type="text"
-                  name="nozzleNumber"
-                  value={
-                    form.nozzleNumber
-                  }
-                  onChange={
-                    handleChange
-                  }
-                  placeholder="Example: N1"
+                  id="new-machine-name"
+                  value={machineName}
+                  maxLength={100}
+                  onChange={(event) => setMachineName(event.target.value)}
+                  autoFocus
+                  disabled={saving}
+                  required
                 />
-
               </div>
-
-              <div className="form-row">
-
-                {/* FUEL */}
-
-                <div className="form-group">
-
-                  <label>
-                    Fuel Type
-                  </label>
-
-                  {editingNozzle ? (
-
-                    <input
-                      type="text"
-                      value={
-                        form.fuelType ===
-                        "petrol"
-                          ? "Petrol"
-                          : "Diesel"
-                      }
-                      readOnly
-                      style={{
-                        background:
-                          "#f8fafc",
-
-                        cursor:
-                          "not-allowed",
-                      }}
-                    />
-
-                  ) : (
-
-                    <select
-                      name="fuelType"
-                      value={
-                        form.fuelType
-                      }
-                      onChange={
-                        handleChange
-                      }
-                    >
-                      <option value="petrol">
-                        Petrol
-                      </option>
-
-                      <option value="diesel">
-                        Diesel
-                      </option>
-                    </select>
-
-                  )}
-
-                </div>
-
-                {/* MACHINE */}
-
-                <div className="form-group">
-
-                  <label>
-                    Machine Name
-                  </label>
-
-                  <input
-                    type="text"
-                    name="machineName"
-                    value={
-                      form.machineName
-                    }
-                    onChange={
-                      handleChange
-                    }
-                    placeholder="Example: Machine 1"
-                  />
-
-                </div>
-
-              </div>
-
-              {/* READING */}
-
               <div className="form-group">
-
-                <label>
-                  {editingNozzle
-                    ? "Current Reading"
-                    : "Opening Reading"}
+                <label htmlFor="new-nozzle-fuel-type">
+                  Nozzle Fuel Type *
                 </label>
-
-                <input
-                  type="number"
-                  name="openingReading"
-                  min="0"
-                  step="0.01"
-                  value={
-                    form.openingReading
+                <select
+                  id="new-nozzle-fuel-type"
+                  value={nozzleFuelType}
+                  onChange={(event) =>
+                    setNozzleFuelType(event.target.value)
                   }
-                  onChange={
-                    handleChange
-                  }
-                  disabled={
-                    Boolean(
-                      editingNozzle
-                    )
-                  }
-                  placeholder="0.00"
-                />
-
-                {editingNozzle && (
-
-                  <small
-                    style={{
-                      display:
-                        "block",
-
-                      marginTop:
-                        "6px",
-
-                      color:
-                        "#64748b",
-                    }}
-                  >
-                    Update meter readings from
-                    the nozzle reading entry,
-                    not from Edit Nozzle.
-                  </small>
-
-                )}
-
+                  disabled={saving}
+                >
+                  <option value="petrol">MS (Petrol)</option>
+                  <option value="diesel">HS (Diesel)</option>
+                </select>
               </div>
-
-              {/* STATUS */}
-
-              {editingNozzle && (
-
-                <div className="form-group">
-
-                  <label>
-                    Status
-                  </label>
-
-                  <select
-                    value={
-                      form.active
-                        ? "active"
-                        : "inactive"
-                    }
-                    onChange={(event) =>
-                      setForm(
-                        (previous) => ({
-                          ...previous,
-
-                          active:
-                            event.target
-                              .value ===
-                            "active",
-                        })
-                      )
-                    }
-                  >
-                    <option value="active">
-                      Active
-                    </option>
-
-                    <option value="inactive">
-                      Inactive
-                    </option>
-                  </select>
-
-                </div>
-
-              )}
-
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent:
-                    "flex-end",
-                  gap: "10px",
-                  marginTop:
-                    "20px",
-                }}
-              >
-
+              <div className="modal-actions">
                 <button
                   type="button"
                   className="secondary-button"
-                  onClick={
-                    resetForm
-                  }
+                  onClick={() => {
+                    if (!saving) {
+                      setShowMachineDialog(false);
+                    }
+                  }}
+                  disabled={saving}
                 >
                   Cancel
                 </button>
-
                 <button
                   type="submit"
                   className="primary-button"
-                  disabled={
-                    saving
-                  }
+                  disabled={saving}
                 >
-                  {saving
-                    ? "Saving..."
-                    : editingNozzle
-                    ? "Update Nozzle"
-                    : "Add Nozzle"}
+                  <Save size={16} />
+                  {saving ? "Saving..." : "Save Nozzle"}
                 </button>
-
               </div>
-
             </form>
-
-          </div>
-
+          </section>
         </div>
-
       )}
-
     </div>
   );
 };
