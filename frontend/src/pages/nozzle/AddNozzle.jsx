@@ -29,7 +29,6 @@ const AddNozzle = () => {
   ] = useState({
     nozzleNumber: "",
     fuelType: "petrol",
-    openingReading: "",
     currentReading: "",
   });
 
@@ -70,11 +69,6 @@ const AddNozzle = () => {
             ""
         ).trim();
 
-      const openingReading =
-        Number(
-          formData.openingReading
-        );
-
       const currentReading =
         Number(
           formData.currentReading
@@ -114,36 +108,12 @@ const AddNozzle = () => {
 
       if (
         !Number.isFinite(
-          openingReading
-        ) ||
-        openingReading < 0
-      ) {
-        toast.error(
-          "Enter a valid opening reading."
-        );
-
-        return;
-      }
-
-      if (
-        !Number.isFinite(
           currentReading
         ) ||
         currentReading < 0
       ) {
         toast.error(
           "Enter a valid current reading."
-        );
-
-        return;
-      }
-
-      if (
-        currentReading <
-        openingReading
-      ) {
-        toast.error(
-          "Current reading cannot be lower than opening reading."
         );
 
         return;
@@ -157,8 +127,6 @@ const AddNozzle = () => {
 
           fuelType:
             formData.fuelType,
-
-          openingReading,
 
           currentReading,
 
@@ -325,68 +293,35 @@ const AddNozzle = () => {
             </div>
 
             {/* =====================
-                READINGS
+                CURRENT READING
             ===================== */}
 
-            <div className="form-row">
+            <div className="form-group">
 
-              <div className="form-group">
+              <label
+                htmlFor="current-reading"
+              >
+                Current Meter Reading *
+              </label>
 
-                <label
-                  htmlFor="opening-reading"
-                >
-                  Opening Meter Reading *
-                </label>
-
-                <input
-                  id="opening-reading"
-                  type="number"
-                  name="openingReading"
-                  value={
-                    formData.openingReading
-                  }
-                  onChange={
-                    handleChange
-                  }
-                  min="0"
-                  step="0.01"
-                  placeholder="0.00"
-                  disabled={
-                    loading
-                  }
-                  required
-                />
-
-              </div>
-
-              <div className="form-group">
-
-                <label
-                  htmlFor="current-reading"
-                >
-                  Current Meter Reading *
-                </label>
-
-                <input
-                  id="current-reading"
-                  type="number"
-                  name="currentReading"
-                  value={
-                    formData.currentReading
-                  }
-                  onChange={
-                    handleChange
-                  }
-                  min="0"
-                  step="0.01"
-                  placeholder="0.00"
-                  disabled={
-                    loading
-                  }
-                  required
-                />
-
-              </div>
+              <input
+                id="current-reading"
+                type="number"
+                name="currentReading"
+                value={
+                  formData.currentReading
+                }
+                onChange={
+                  handleChange
+                }
+                min="0"
+                step="0.01"
+                placeholder="0.00"
+                disabled={
+                  loading
+                }
+                required
+              />
 
             </div>
 

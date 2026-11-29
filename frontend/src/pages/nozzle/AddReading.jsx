@@ -591,6 +591,11 @@ const AddReading = () => {
   ] = useState("");
 
   const [
+    openingReading,
+    setOpeningReading,
+  ] = useState("");
+
+  const [
     testLitres,
     setTestLitres,
   ] = useState(DEFAULT_TEST_LITRES);
@@ -1174,6 +1179,10 @@ const AddReading = () => {
   const fuelType = String(
     selectedNozzle?.fuelType || ""
   ).toLowerCase();
+  const isFirstReading =
+    !isEditMode &&
+    Boolean(selectedNozzle) &&
+    selectedNozzle.hasReadings === false;
   const activeMachineId =
     machineId ||
     (selectedNozzle
@@ -1235,8 +1244,9 @@ const AddReading = () => {
             0
         )
       : Number(
-          selectedNozzle?.currentReading ??
-            0
+          isFirstReading && openingReading !== ""
+            ? openingReading
+            : selectedNozzle?.currentReading ?? 0
         );
 
   /* ===================================================
@@ -1354,6 +1364,7 @@ const AddReading = () => {
         ""
       );
 
+      setOpeningReading("");
     };
 
   const handleMachineChange = (event) => {
@@ -1364,6 +1375,7 @@ const AddReading = () => {
     setMachineId(event.target.value);
     setNozzleId("");
     setClosingReading("");
+    setOpeningReading("");
   };
 
   /* ===================================================
@@ -1539,6 +1551,21 @@ const AddReading = () => {
       }
 
       if (
+        isFirstReading &&
+        (
+          openingReading === "" ||
+          !Number.isFinite(Number(openingReading)) ||
+          Number(openingReading) < 0
+        )
+      ) {
+        toast.error(
+          "Enter a valid opening reading."
+        );
+
+        return;
+      }
+
+      if (
         !Number.isFinite(
           opening
         ) ||
@@ -1681,6 +1708,10 @@ const AddReading = () => {
             shiftName,
 
             employeeId: staffId,
+
+            ...(isFirstReading
+              ? { openingReading: opening }
+              : {}),
 
             closingReading:
               closing,
@@ -2474,6 +2505,28 @@ const AddReading = () => {
               {/* =================================================
                   CLOSING / DATE / TIME
               ================================================= */}
+
+              {isFirstReading && (
+                <div className="form-group">
+                  <label htmlFor="opening-reading">
+                    Opening Reading *
+                  </label>
+
+                  <input
+                    id="opening-reading"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={openingReading}
+                    onChange={(event) =>
+                      setOpeningReading(event.target.value)
+                    }
+                    disabled={loading}
+                    placeholder="Enter opening meter reading"
+                    required
+                  />
+                </div>
+              )}
 
               <div className="form-row">
 

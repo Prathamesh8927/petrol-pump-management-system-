@@ -5,8 +5,14 @@ import mongoose from "mongoose";
 import Machine from "../../models/Machine.js";
 import Nozzle from "../../models/Nozzle.js";
 import NozzleReading from "../../models/NozzleReading.js";
+import Employee from "../../models/Employee.js";
+import FuelPrice from "../../models/FuelPrice.js";
+import FuelStock from "../../models/FuelStock.js";
+import Sale from "../../models/Sale.js";
 import {
   addNozzle,
+  addNozzleReading,
+  getNozzles,
   getNozzleReadings,
 } from "../../controllers/nozzleController.js";
 
@@ -614,6 +620,198 @@ test("reuses nozzle numbers across different machines", async () => {
   assert.equal(savedNozzle.machineId, machine._id);
   assert.equal(savedNozzle.nozzleNumber, "MS-1");
   assert.equal(savedNozzle.pumpId, "pump-1");
+});
+
+test("marks nozzles with and without reading history", async () => {
+  const withHistory = {
+    _id: new mongoose.Types.ObjectId(),
+    machineId: null,
+    nozzleNumber: "MS-1",
+    fuelType: "petrol",
+  };
+  const withoutHistory = {
+    _id: new mongoose.Types.ObjectId(),
+    machineId: null,
+    nozzleNumber: "HS-1",
+    fuelType: "diesel",
+  };
+  const originals = {
+    nozzleFind: Nozzle.find,
+    machineFind: Machine.find,
+    readingDistinct: NozzleReading.distinct,
+  };
+  Nozzle.find = () => ({
+    sort() {
+      return this;
+    },
+    lean: async () => [withHistory, withoutHistory],
+  });
+  Machine.find = () => ({
+    select() {
+      return this;
+    },
+    lean: async () => [],
+  });
+  NozzleReading.distinct = async (field, query) => {
+    assert.equal(field, "nozzleId");
+    assert.equal(query.pumpId, "pump-1");
+    return [withHistory._id];
+  };
+
+  try {
+    const response = createResponse();
+    await getNozzles(
+      { user: { pumpId: "pump-1" }, query: {} },
+      response
+    );
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body.nozzles[0].hasReadings, true);
+    assert.equal(response.body.nozzles[1].hasReadings, false);
+  } finally {
+    Nozzle.find = originals.nozzleFind;
+    Machine.find = originals.machineFind;
+    NozzleReading.distinct = originals.readingDistinct;
+  }
+});
+
+test("uses a submitted opening reading once, then advances from the saved closing reading", async () => {
+  const nozzleId = new mongoose.Types.ObjectId();
+  const employeeId = new mongoose.Types.ObjectId();
+  const userId = new mongoose.Types.ObjectId();
+  let nozzle = {
+    _id: nozzleId,
+    pumpId: "pump-1",
+    status: "active",
+    fuelType: "petrol",
+    currentReading: 50,
+  };
+  let stock = {
+    _id: new mongoose.Types.ObjectId(),
+    currentStock: 1000,
+    totalSold: 0,
+  };
+  const savedReadings = [];
+  const originals = {
+    startSession: mongoose.startSession,
+    nozzleFindOne: Nozzle.findOne,
+    nozzleFindOneAndUpdate: Nozzle.findOneAndUpdate,
+    readingExists: NozzleReading.exists,
+    readingFindOne: NozzleReading.findOne,
+    readingCreate: NozzleReading.create,
+    employeeFindOne: Employee.findOne,
+    fuelPriceFindOne: FuelPrice.findOne,
+    fuelStockFindOne: FuelStock.findOne,
+    fuelStockFindOneAndUpdate: FuelStock.findOneAndUpdate,
+    saleCreate: Sale.create,
+  };
+  const session = {
+    withTransaction: async (operation) => operation(),
+    endSession: async () => {},
+  };
+  const sessionResult = (result) => ({
+    session: async () => result,
+    select() {
+      return this;
+    },
+  });
+
+  mongoose.startSession = async () => session;
+  Nozzle.findOne = () => sessionResult(nozzle);
+  Nozzle.findOneAndUpdate = async (filter, update) => {
+    if (nozzle.currentReading !== filter.currentReading) {
+      return null;
+    }
+    nozzle = { ...nozzle, ...update.$set };
+    return nozzle;
+  };
+  NozzleReading.exists = () =>
+    sessionResult(
+      savedReadings.length
+        ? { _id: savedReadings[0]._id }
+        : null
+    );
+  NozzleReading.findOne = () => sessionResult(null);
+  NozzleReading.create = async ([data]) => {
+    const reading = {
+      ...data,
+      _id: new mongoose.Types.ObjectId(),
+    };
+    savedReadings.push(reading);
+    return [reading];
+  };
+  Employee.findOne = () =>
+    sessionResult({
+      _id: employeeId,
+      name: "Employee",
+      userId,
+    });
+  FuelPrice.findOne = () => sessionResult({ price: 5 });
+  FuelStock.findOne = () => sessionResult(stock);
+  FuelStock.findOneAndUpdate = async (_filter, update) => {
+    stock = {
+      ...stock,
+      currentStock:
+        stock.currentStock + update.$inc.currentStock,
+      totalSold:
+        stock.totalSold + update.$inc.totalSold,
+    };
+    return stock;
+  };
+  Sale.create = async ([data]) => [
+    { ...data, _id: new mongoose.Types.ObjectId() },
+  ];
+
+  const saveReading = async (shiftName, closingReading, openingReading) => {
+    const response = createResponse();
+    await addNozzleReading(
+      {
+        user: { _id: userId, pumpId: "pump-1" },
+        body: {
+          nozzleId: nozzleId.toString(),
+          shiftName,
+          employeeId: employeeId.toString(),
+          ...(openingReading !== undefined ? { openingReading } : {}),
+          closingReading,
+          testLitres: 0,
+          readingDate: "2026-10-12",
+          readingTime: "12:00",
+        },
+      },
+      response
+    );
+    return response;
+  };
+
+  try {
+    const missingOpening = await saveReading("morning", 110.75);
+    const invalidOpening = await saveReading("morning", 110.75, -1);
+    const firstReading = await saveReading("morning", 110.75, 100.25);
+    const nextReading = await saveReading("evening", 125.75);
+
+    assert.equal(missingOpening.statusCode, 400);
+    assert.equal(invalidOpening.statusCode, 400);
+    assert.equal(firstReading.statusCode, 201);
+    assert.equal(nextReading.statusCode, 201);
+    assert.equal(savedReadings.length, 2);
+    assert.equal(savedReadings[0].openingReading, 100.25);
+    assert.equal(savedReadings[0].litresSold, 10.5);
+    assert.equal(savedReadings[1].openingReading, 110.75);
+    assert.equal(savedReadings[1].litresSold, 15);
+    assert.equal(nozzle.currentReading, 125.75);
+  } finally {
+    mongoose.startSession = originals.startSession;
+    Nozzle.findOne = originals.nozzleFindOne;
+    Nozzle.findOneAndUpdate = originals.nozzleFindOneAndUpdate;
+    NozzleReading.exists = originals.readingExists;
+    NozzleReading.findOne = originals.readingFindOne;
+    NozzleReading.create = originals.readingCreate;
+    Employee.findOne = originals.employeeFindOne;
+    FuelPrice.findOne = originals.fuelPriceFindOne;
+    FuelStock.findOne = originals.fuelStockFindOne;
+    FuelStock.findOneAndUpdate = originals.fuelStockFindOneAndUpdate;
+    Sale.create = originals.saleCreate;
+  }
 });
 
 test("filters and paginates pump-scoped nozzle reading history", async () => {

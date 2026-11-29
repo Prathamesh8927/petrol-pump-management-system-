@@ -718,7 +718,7 @@ export const getNozzles =
         query.machineId = requestedMachineId;
       }
 
-      const [nozzles, machines] = await Promise.all([
+      const [nozzles, machines, nozzleIdsWithReadings] = await Promise.all([
         Nozzle.find(query)
           .sort({
             createdAt: 1,
@@ -727,6 +727,7 @@ export const getNozzles =
         Machine.find({ pumpId })
           .select("_id name machineNumber")
           .lean(),
+        NozzleReading.distinct("nozzleId", { pumpId }),
       ]);
 
       const machineById = new Map(
@@ -734,6 +735,9 @@ export const getNozzles =
           String(machine._id),
           machine,
         ])
+      );
+      const nozzlesWithReadings = new Set(
+        nozzleIdsWithReadings.map(String)
       );
 
       const normalizedNozzles =
@@ -754,6 +758,7 @@ export const getNozzles =
                 machine?.machineNumber || "",
               fuelType: normalizeFuelType(nozzle.fuelType),
               currentReading: Number(nozzle.currentReading ?? 0),
+              hasReadings: nozzlesWithReadings.has(String(nozzle._id)),
               status: normalizeStatus(nozzle.status),
             };
           }
@@ -805,7 +810,6 @@ export const addNozzle = async (req, res) => {
       machineName,
       fuelType,
       currentReading,
-      openingReading,
       status,
     } = req.body || {};
 
@@ -851,7 +855,7 @@ export const addNozzle = async (req, res) => {
     }
 
     const initialReading = Number(
-      currentReading ?? openingReading ?? 0
+      currentReading ?? 0
     );
     if (!Number.isFinite(initialReading) || initialReading < 0) {
       return res.status(400).json({
@@ -1689,6 +1693,7 @@ export const addNozzleReading =
         employeeId,
         staffId,
         closingReading,
+        openingReading,
         reading,
         testLitres,
         readingDate,
@@ -2006,17 +2011,38 @@ export const addNozzleReading =
              OPENING READING
           ================================= */
 
-          const opening =
+          const storedCurrentReading =
             toNonNegativeNumber(
               nozzle.currentReading
             );
 
+          const hasPreviousReading =
+            Boolean(
+              await NozzleReading.exists({
+                pumpId,
+                nozzleId: nozzle._id,
+              }).session(session)
+            );
+          const hasOpeningReading =
+            typeof openingReading === "number" ||
+            (typeof openingReading === "string" &&
+              openingReading.trim() !== "");
+          const submittedOpeningReading =
+            hasOpeningReading
+              ? toNonNegativeNumber(openingReading)
+              : null;
+          const opening =
+            hasPreviousReading
+              ? storedCurrentReading
+              : submittedOpeningReading;
+
           if (
-            opening === null
+            opening === null ||
+            storedCurrentReading === null
           ) {
             const error =
               new Error(
-                "Current nozzle reading is invalid"
+                "Opening nozzle reading is invalid"
               );
 
             error.code =
@@ -2465,7 +2491,7 @@ export const addNozzleReading =
                   "active",
 
                 currentReading:
-                  opening,
+                  storedCurrentReading,
               },
               {
                 $set: {
@@ -2708,7 +2734,7 @@ export const addNozzleReading =
         return res.status(400).json({
           success: false,
           message:
-            "Current nozzle reading is invalid",
+            "Opening nozzle reading is invalid",
         });
       }
 
