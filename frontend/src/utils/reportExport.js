@@ -18,6 +18,124 @@ const money = (value) =>
 const number = (value) =>
   Number(value || 0).toFixed(2);
 
+export const addPaymentModeDistributionTable = (
+  doc,
+  {
+    currentY,
+    pageWidth,
+    chartSummary,
+    ensureSectionSpace,
+    drawSectionTitle,
+  }
+) => {
+  const getAmount = (value) => {
+    const amount = Number(value);
+    return Number.isFinite(amount) ? amount : 0;
+  };
+
+  const cash = getAmount(chartSummary?.cash);
+  const upi = getAmount(chartSummary?.upi);
+  const card = getAmount(chartSummary?.card);
+  const total = Number((cash + upi + card).toFixed(2));
+
+  // jsPDF's built-in fonts do not contain the rupee glyph.
+  const rupeeCanvas = document.createElement("canvas");
+  rupeeCanvas.width = 48;
+  rupeeCanvas.height = 48;
+  const rupeeContext = rupeeCanvas.getContext("2d");
+
+  if (!rupeeContext) {
+    throw new Error("Unable to render rupee symbol for payment report");
+  }
+
+  rupeeContext.fillStyle = "#2D2D2D";
+  rupeeContext.font = "bold 42px Arial";
+  rupeeContext.textBaseline = "alphabetic";
+  rupeeContext.fillText("₹", 0, 40);
+  const rupeeSymbol = rupeeCanvas.toDataURL("image/png");
+
+  currentY = ensureSectionSpace(doc, currentY, 48);
+  currentY = drawSectionTitle(
+    doc,
+    "PAYMENT MODE DISTRIBUTION",
+    currentY
+  );
+
+  autoTable(doc, {
+    startY: currentY,
+    head: [["Payment Mode", "Amount"]],
+    body: [
+      ["Cash", money(cash)],
+      ["UPI", money(upi)],
+      ["Card", money(card)],
+      ["Total Collection", money(total)],
+    ],
+    theme: "grid",
+    margin: {
+      left: 10,
+      right: 10,
+      bottom: 22,
+    },
+    tableWidth: pageWidth - 20,
+    pageBreak: "avoid",
+    rowPageBreak: "avoid",
+    styles: {
+      font: "helvetica",
+      fontSize: 9,
+      cellPadding: 3,
+      lineColor: [203, 213, 225],
+      lineWidth: 0.25,
+      textColor: [45, 45, 45],
+    },
+    headStyles: {
+      fillColor: [15, 61, 86],
+      textColor: [255, 255, 255],
+      fontStyle: "bold",
+    },
+    columnStyles: {
+      0: {
+        cellWidth: 130,
+      },
+      1: {
+        cellWidth: 60,
+        halign: "right",
+      },
+    },
+    didParseCell: (data) => {
+      if (data.section === "body" && data.row.index === 3) {
+        data.cell.styles.fillColor = [234, 242, 246];
+        data.cell.styles.fontStyle = "bold";
+        data.cell.styles.textColor = [15, 61, 86];
+      }
+    },
+    didDrawCell: (data) => {
+      if (data.section !== "body" || data.column.index !== 1) {
+        return;
+      }
+
+      const amountText = data.cell.text.join(" ");
+      const rightEdge = data.cell.x + data.cell.width - 3;
+      const symbolWidth = 3.5;
+      const symbolHeight = 3.5;
+      const symbolX =
+        rightEdge - doc.getTextWidth(amountText) - symbolWidth - 0.5;
+      const symbolY =
+        data.cell.y + (data.cell.height - symbolHeight) / 2;
+
+      doc.addImage(
+        rupeeSymbol,
+        "PNG",
+        symbolX,
+        symbolY,
+        symbolWidth,
+        symbolHeight
+      );
+    },
+  });
+
+  return doc.lastAutoTable.finalY + 8;
+};
+
 const cleanFileName = (value) =>
   String(value || "report")
     .replace(

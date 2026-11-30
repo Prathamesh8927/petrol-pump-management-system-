@@ -23,6 +23,10 @@ import {
   getDailyReport,
 } from "../../services/reportService";
 
+import {
+  addPaymentModeDistributionTable,
+} from "../../utils/reportExport";
+
 import api from "../../services/api";
 
 import shivshambhoLogo from "../../assets/logo.png";
@@ -2029,6 +2033,18 @@ const DailyReport = () => {
         currentY =
           doc.lastAutoTable
             .finalY + 8;
+
+        currentY =
+          addPaymentModeDistributionTable(
+            doc,
+            {
+              currentY,
+              pageWidth,
+              chartSummary: report?.chartSummary,
+              ensureSectionSpace,
+              drawSectionTitle,
+            }
+          );
 
 
         /* =================================================
