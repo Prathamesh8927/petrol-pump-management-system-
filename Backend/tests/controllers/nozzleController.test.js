@@ -14,6 +14,7 @@ import {
   addNozzleReading,
   getNozzles,
   getNozzleReadings,
+  updateNozzleReading,
 } from "../../controllers/nozzleController.js";
 
 const createResponse = () => ({
@@ -44,6 +45,32 @@ const queryList = (result) => ({
     return this;
   },
   lean: async () => result,
+});
+
+test("rejects an invalid reading date when updating a nozzle reading", async () => {
+  const response = createResponse();
+
+  await updateNozzleReading(
+    {
+      user: {
+        _id: new mongoose.Types.ObjectId().toString(),
+        pumpId: "pump-1",
+      },
+      params: {
+        id: new mongoose.Types.ObjectId().toString(),
+      },
+      body: {
+        readingDate: "2026-02-31",
+      },
+    },
+    response
+  );
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(
+    response.body.message,
+    "Invalid reading date. Use YYYY-MM-DD format."
+  );
 });
 
 const withModelMocks = async (mocks, callback) => {

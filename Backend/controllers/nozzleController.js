@@ -3086,9 +3086,24 @@ export const updateNozzleReading =
         employeeId,
         paymentMethod,
         payments,
+        readingDate,
         readingTime,
         note,
       } = req.body || {};
+
+      let finalReadingDate = null;
+
+      if (readingDate !== undefined) {
+        if (!isValidDateString(readingDate)) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Invalid reading date. Use YYYY-MM-DD format.",
+          });
+        }
+
+        finalReadingDate = readingDate;
+      }
 
       const hasClosingReading =
         closingReading !==
@@ -3247,6 +3262,39 @@ export const updateNozzleReading =
               "READING_NOT_FOUND";
 
             throw error;
+          }
+
+          const updatedReadingDate =
+            finalReadingDate ||
+            existingReading.readingDate;
+
+          if (
+            updatedReadingDate !==
+            existingReading.readingDate
+          ) {
+            const conflictingReading =
+              await NozzleReading.findOne({
+                pumpId,
+                nozzleId:
+                  existingReading.nozzleId,
+                readingDate:
+                  updatedReadingDate,
+                shiftName:
+                  existingReading.shiftName,
+                _id: {
+                  $ne:
+                    existingReading._id,
+                },
+              }).session(session);
+
+            if (conflictingReading) {
+              const error = new Error(
+                "A reading already exists for this nozzle, date, and shift."
+              );
+              error.code =
+                "READING_DATE_CONFLICT";
+              throw error;
+            }
           }
 
           /* =================================
@@ -4112,6 +4160,9 @@ export const updateNozzleReading =
                   readingTime:
                     updatedReadingTime,
 
+                  readingDate:
+                    updatedReadingDate,
+
                   note:
                     updatedNote,
                   ...(updatedPayments
@@ -4208,6 +4259,9 @@ export const updateNozzleReading =
 
                   note:
                     updatedNote,
+
+                  saleDate:
+                    updatedReadingDate,
 
                   fuelType:
                     fuelType,
@@ -4434,6 +4488,17 @@ export const updateNozzleReading =
           success: false,
           message:
             "Nozzle reading not found",
+        });
+      }
+
+      if (
+        error?.code ===
+        "READING_DATE_CONFLICT"
+      ) {
+        return res.status(409).json({
+          success: false,
+          message:
+            "A reading already exists for this nozzle, date, and shift.",
         });
       }
 

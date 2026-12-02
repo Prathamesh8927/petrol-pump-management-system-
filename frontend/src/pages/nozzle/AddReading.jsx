@@ -1649,6 +1649,9 @@ const AddReading = () => {
             testLitres:
               Number(testLitresValue.toFixed(2)),
 
+            readingDate:
+              date,
+
             fuelType,
 
             employeeId: staffId,
@@ -1866,11 +1869,10 @@ const AddReading = () => {
                     0.75,
                 }}
               >
-                Nozzle, shift, date and
-                opening reading are locked.
-                Closing reading, staff,
-                reading time and note can be
-                updated.
+                Nozzle, shift and opening
+                reading are locked. Closing
+                reading, date, staff, reading
+                time and note can be updated.
               </p>
             </div>
           </div>
@@ -2632,27 +2634,10 @@ const AddReading = () => {
                       )
                     }
                     disabled={
-                      loading ||
-                      isEditMode
+                      loading
                     }
                     required
                   />
-
-                  {isEditMode && (
-                    <small
-                      style={{
-                        display:
-                          "block",
-                        marginTop:
-                          "6px",
-                        opacity:
-                          0.65,
-                      }}
-                    >
-                      Date is locked for
-                      this saved reading.
-                    </small>
-                  )}
 
                 </div>
 
